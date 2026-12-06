@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
-  "generatedUtc": "2026-11-25T22:13:43.2543054Z",
+  "generatedUtc": "2026-12-06T07:08:58.9077938Z",
   "files": [
     {
       "path": ".gitattributes",
@@ -350,7 +350,7 @@
     },
     {
       "path": "settings.example.json",
-      "sha256": "8124061e604d3b8b06ac534bb3b978e4ae65b120b66d03af4e11e1956c2fdc38",
+      "sha256": "bfea1a42ed80349a0b79aa62dfd32b20b244eef5230b2822cbe04831fbc9b2e3",
       "bytes": 717
     },
     {
@@ -1580,7 +1580,7 @@
     },
     {
       "path": "tests/GpuSuite.Tests/GpuSuite.Tests.csproj",
-      "sha256": "3f9f89d3f205f9d4e44e600a24e6b1148fc5ea4d99e9744ba136cfddd3eb9853",
+      "sha256": "1840245a6c8284d9ecdff64c4ca023072992ddca8fc7a4e3fe164448767c777d",
       "bytes": 1630
     },
     {
