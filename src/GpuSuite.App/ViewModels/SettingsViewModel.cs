@@ -79,6 +79,7 @@ public partial class SettingsViewModel : ObservableObject
     public bool IsComputeOpenAi { get => ComputeIs("openai"); set { if (value) SetCompute("openai"); } }
     public bool IsComputeAnthropic { get => ComputeIs("anthropic"); set { if (value) SetCompute("anthropic"); } }
     public bool IsComputeCustom { get => ComputeIs("custom"); set { if (value) SetCompute("custom"); } }
+    public bool IsComputeCluster { get => ComputeIs("cluster"); set { if (value) SetCompute("cluster"); } }
     public bool HasOpenAiKey => !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("openai", "OPENAI_API_KEY"));
     public bool HasAnthropicKey => !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("anthropic", "ANTHROPIC_API_KEY"));
     public string CloudKeyStatus => $"OpenAI: {KeyStatus("openai", "OPENAI_API_KEY")}  ·  Anthropic: {KeyStatus("anthropic", "ANTHROPIC_API_KEY")}. Keys are never saved in this workspace.";
@@ -102,6 +103,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsComputeOpenAi));
         OnPropertyChanged(nameof(IsComputeAnthropic));
         OnPropertyChanged(nameof(IsComputeCustom));
+        OnPropertyChanged(nameof(IsComputeCluster));
         UpdateEffectiveCompute();
     }
 
@@ -121,6 +123,11 @@ public partial class SettingsViewModel : ObservableObject
             EffectiveComputeText = HasAnthropicKey
                 ? $"▶ Active vision compute: Anthropic API ({Config.AnthropicVisionModel}) — off-bench."
                 : "▶ Active vision compute: Local GPU — Anthropic selected but ANTHROPIC_API_KEY is not set.";
+            return;
+        }
+        if (mode == "cluster")
+        {
+            EffectiveComputeText = "Cluster selected. Relay readiness is checked before menu navigation.";
             return;
         }
         if (mode == "custom")
@@ -166,6 +173,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsComputeOpenAi));
         OnPropertyChanged(nameof(IsComputeAnthropic));
         OnPropertyChanged(nameof(IsComputeCustom));
+        OnPropertyChanged(nameof(IsComputeCluster));
         OnPropertyChanged(nameof(HasOpenAiKey));
         OnPropertyChanged(nameof(HasAnthropicKey));
         OnPropertyChanged(nameof(CloudKeyStatus));

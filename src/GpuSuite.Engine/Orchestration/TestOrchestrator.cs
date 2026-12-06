@@ -117,6 +117,7 @@ public sealed class TestOrchestrator
             {
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Gx10 => $"Custom AI (off-bench, {backend.Endpoint})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.CustomLocal => $"Custom local Ollama ({backend.Endpoint})",
+                GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Cluster => $"Cluster AI (off-bench, {backend.Endpoint})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.OpenAi => $"OpenAI API ({backend.Model})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Anthropic => $"Anthropic API ({backend.Model})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.LocalCpu => "Local CPU",

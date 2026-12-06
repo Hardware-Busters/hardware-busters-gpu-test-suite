@@ -1,7 +1,5 @@
 {
   "schema": 1,
-  "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
-  "generatedUtc": "2026-12-06T07:08:58.9077938Z",
   "files": [
     {
       "path": ".gitattributes",
@@ -350,7 +348,7 @@
     },
     {
       "path": "settings.example.json",
-      "sha256": "bfea1a42ed80349a0b79aa62dfd32b20b244eef5230b2822cbe04831fbc9b2e3",
+      "sha256": "f867bded9f4f66caf9f12bcc9af27fb580034cd73b3cd1b9f701d81d76c4c804",
       "bytes": 717
     },
     {
@@ -570,8 +568,8 @@
     },
     {
       "path": "src/GpuSuite.App/ViewModels/SettingsViewModel.cs",
-      "sha256": "e20f2c661c6d6806257606a789d4fa23cbd2ff6fd9dfeadcc9e1ee95982c5a9b",
-      "bytes": 14686
+      "sha256": "e27778d07bda9dd9d0adb43d5ef6526f93d174c2386e7c24c87a79897b032f05",
+      "bytes": 15086
     },
     {
       "path": "src/GpuSuite.App/Views/AuthorStudioView.xaml",
@@ -685,8 +683,8 @@
     },
     {
       "path": "src/GpuSuite.App/Views/SettingsView.xaml",
-      "sha256": "e2b0a6b24270246e25107be2883a962ea072c4d4e5c117d963beaeae03f0aef5",
-      "bytes": 26808
+      "sha256": "23a119a7c1fd9112ff2c02b98bc0e6cb1c2995fa392073e0826c0ac94350581a",
+      "bytes": 28092
     },
     {
       "path": "src/GpuSuite.App/Views/SettingsView.xaml.cs",
@@ -915,8 +913,8 @@
     },
     {
       "path": "src/GpuSuite.Cli/VisionCommands.cs",
-      "sha256": "87622040957b84ddb237afa57024ceb0bdc05c063c1bd84a5ac0e59c5af11d6c",
-      "bytes": 34133
+      "sha256": "c7ef1d54293b9d15f8d64c774bf1c949260e2dfb6e668fe94c81abe685189ba0",
+      "bytes": 34077
     },
     {
       "path": "src/GpuSuite.Core/Config/RunPlan.cs",
@@ -925,8 +923,8 @@
     },
     {
       "path": "src/GpuSuite.Core/Config/SuiteConfig.cs",
-      "sha256": "328ba7fb14792e3cf1367e70f9dfe5fa69ff23aaa25b1ff2262694ed2cf27f48",
-      "bytes": 30174
+      "sha256": "b2958859772948ecf03d9613aac15a088484ad5b1e75bba71afc1e28e1025901",
+      "bytes": 30743
     },
     {
       "path": "src/GpuSuite.Core/Diagnostics/MonitoringMethod.cs",
@@ -1110,8 +1108,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Automation/VisionNavSupervisor.cs",
-      "sha256": "630f746646e21ee72b93daef0b8a3e1f8abacd186f6c0edcba8514c1024276d0",
-      "bytes": 25653
+      "sha256": "054c90ccdfeee679309f49807698898ca53316fd55f58414c888a0628bedc7ad",
+      "bytes": 29337
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/CaptureCardSupportPolicy.cs",
@@ -1120,8 +1118,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/DoctorService.cs",
-      "sha256": "7686735d5236bf192de2b85322c890b0cd65f818e082d6f186b332c45c781779",
-      "bytes": 29985
+      "sha256": "d09821960de4d0eb85b177382d8278d496bf9be1eef5daa28b6f539fc6ac73d2",
+      "bytes": 30587
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/FrameCapturePreflightPolicy.cs",
@@ -1230,8 +1228,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Orchestration/TestOrchestrator.cs",
-      "sha256": "e4572b4ffe3b51f76510f0076f5dd556f9c7e6fad5370f545dbca4d6bbc2c1f8",
-      "bytes": 75111
+      "sha256": "53c9159faf455955219bc385610c26c394477974d05788d1d4cb9060b555a358",
+      "bytes": 75253
     },
     {
       "path": "src/GpuSuite.Engine/Profiles/ProfileAssetLocator.cs",
@@ -1275,8 +1273,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/SceneRunner.cs",
-      "sha256": "a187594ebae0e5c17865e2bd2ee3168603831e69b854797d3d121965aed07205",
-      "bytes": 75625
+      "sha256": "e36fd33ab224665b7b09a0059e0d5a7c4394fb88f5efbe74d9b5eb6b9596addd",
+      "bytes": 75514
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/SettingsNavigator.cs",
@@ -1295,8 +1293,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Validation/HardwareValidator.cs",
-      "sha256": "d9971675e48af8e45f520a54508f8d6a16d4eae876b5e2825bc4d218825964a5",
-      "bytes": 14041
+      "sha256": "b58c886cd182c912e68fdfb97624a056b62d426b515d536cda5e9c1e3b9fff1e",
+      "bytes": 14397
     },
     {
       "path": "src/GpuSuite.Engine/Validation/RunValidator.cs",
@@ -1625,8 +1623,8 @@
     },
     {
       "path": "tests/GpuSuite.Tests/SettingsVisionModelTests.cs",
-      "sha256": "ee096a596e6635493eff0bffb637f59e621df7ede56b74dcb92a7f1823c5d253",
-      "bytes": 1593
+      "sha256": "6a9f2b65b8ce5c3ce2ad3787c9ef7f0a7d8b492757849e0afae2ab3a7f9925c3",
+      "bytes": 11314
     },
     {
       "path": "tests/GpuSuite.Tests/SmokeFrameClassifierTests.cs",
@@ -1679,5 +1677,7 @@
       "bytes": 2782
     }
   ],
-  "sourceRevision": "retained privately"
+  "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
+  "sourceRevision": "retained privately",
+  "generatedUtc": "2026-12-06T12:58:37.9480689Z"
 }

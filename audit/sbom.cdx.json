@@ -1,14 +1,14 @@
 {
+  "serialNumber": "urn:uuid:11ff83db-780a-4836-a592-821892f03fe0",
   "components": [],
-  "bomFormat": "CycloneDX",
-  "serialNumber": "urn:uuid:2fb74c8a-29a1-407a-a926-e10aef73935e",
-  "specVersion": "1.5",
-  "version": 1,
   "metadata": {
     "component": {
-      "version": "public-export",
       "type": "application",
-      "name": "hardware-busters-gpu-test-suite"
+      "name": "hardware-busters-gpu-test-suite",
+      "version": "public-export"
     }
-  }
+  },
+  "specVersion": "1.5",
+  "bomFormat": "CycloneDX",
+  "version": 1
 }
