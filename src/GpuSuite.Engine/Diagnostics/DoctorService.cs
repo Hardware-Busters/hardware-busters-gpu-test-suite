@@ -246,6 +246,14 @@ public sealed class DoctorService
     {
         string endpoint = Gx10Client.Normalize(_cfg.Gx10Endpoint);
         string compute = (_cfg.VisionCompute ?? "auto").Trim().ToLowerInvariant();
+        if (compute == "cluster")
+        {
+            var backend = VisionNavSupervisor.ResolveBackend(_cfg, _log);
+            return backend.Source == VisionNavSupervisor.VisionComputeSource.Cluster
+                ? new("Cluster vision relay", DoctorStatus.Ok, $"ready for model '{backend.Model}' ({backend.Endpoint}).")
+                : new("Cluster vision relay", DoctorStatus.Warn, $"Unavailable. Menu navigation falls back to {backend.Source}.",
+                    FixHint: "Check the relay URL, readiness and bearer key in Credential Manager or CLUSTER_VISION_API_KEY.");
+        }
         if (compute == "openai")
         {
             bool configured = !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("openai", "OPENAI_API_KEY"));

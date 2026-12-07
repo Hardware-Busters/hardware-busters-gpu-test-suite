@@ -733,7 +733,7 @@ public sealed class SceneRunner
             if (!grabber.FfmpegResolved) { log.Warn("Bot", "navSupervisor=vision but ffmpeg not resolved — vision nav disabled."); return null; }
             var backend = VisionNavSupervisor.ResolveBackend(_cfg, log);
             log.Info("Bot", $"Nav supervisor ENABLED — VISION model '{backend.Model}' on {backend.Source} via {backend.Endpoint} (sees the screen + goal-seeks menus/desktop; unloaded before the benchmark window).");
-            return new VisionNavSupervisor(backend.Endpoint, backend.Model, grabber, _cfg.NavSupervisorVisionWidth, backend.Gpu, log, backend.Provider, backend.ApiKey, backend.Effort);
+            return new VisionNavSupervisor(backend, grabber, _cfg.NavSupervisorVisionWidth, log);
         }
         if (string.Equals(mode, "ollama", StringComparison.OrdinalIgnoreCase))
         {
@@ -775,7 +775,7 @@ public sealed class SceneRunner
         var backend = VisionNavSupervisor.ResolveBackend(_cfg, log);
         if (backend.Provider != VisionNavSupervisor.VisionApiProvider.Ollama)
         {
-            log.Warn("Bot", $"Gx10Traverse is not enabled for {backend.Source}; using its bounded SmartTraverse fallback instead. Cloud vision is available for menu navigation.");
+            log.Warn("Bot", $"Gx10Traverse requires Ollama. With {backend.Source} selected, in-world navigation uses the bounded SmartTraverse fallback.");
             return null;
         }
         if (Uri.TryCreate(backend.Endpoint, UriKind.Absolute, out var endpointUri) && endpointUri.IsLoopback)

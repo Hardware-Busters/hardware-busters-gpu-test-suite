@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -29,6 +31,8 @@ namespace GpuSuite.Engine.Automation;
 public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    private static readonly HttpClient ClusterHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
+    { Timeout = Http.Timeout };
 
     private readonly string _endpoint;
     private readonly string _model;
@@ -39,6 +43,13 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     private readonly VisionApiProvider _provider;
     private readonly string? _apiKey;
     private readonly string _effort;
+    private readonly bool _useClusterRequest;
+
+    public VisionNavSupervisor(VisionBackend backend, CaptureCardGrabber grabber, int scaleWidth, RunLogger log)
+        : this(backend.Endpoint, backend.Model, grabber, scaleWidth, backend.Gpu, log, backend.Provider, backend.ApiKey, backend.Effort)
+    {
+        _useClusterRequest = backend.Source == VisionComputeSource.Cluster;
+    }
 
     public VisionNavSupervisor(string endpoint, string model, CaptureCardGrabber grabber, int scaleWidth, bool gpu, RunLogger log,
                                VisionApiProvider provider = VisionApiProvider.Ollama, string? apiKey = null, string? effort = null)
@@ -87,14 +98,19 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     }
 
     /// <summary>Where the vision model ended up running, for logging + the App's status readout.</summary>
-    public enum VisionComputeSource { LocalGpu, LocalCpu, Gx10, CustomLocal, OpenAi, Anthropic }
+    public enum VisionComputeSource { LocalGpu, LocalCpu, Gx10, CustomLocal, OpenAi, Anthropic, Cluster }
     public enum VisionApiProvider { Ollama, OpenAi, Anthropic }
     public sealed record VisionBackend(VisionComputeSource Source, VisionApiProvider Provider, string Endpoint, string Model, string? ApiKey, string Effort, bool Gpu);
 
     /// <summary>Resolve the configured vision provider. Auto prefers the private GX10, then an explicitly
-    /// provisioned cloud provider, then local compute. Cloud keys are read from Windows Credential Manager (with
+    /// provisioned cloud provider, then local compute. API keys are read from Windows Credential Manager (with
     /// environment variables as a headless fallback), so settings.json and exported reports never contain a secret.</summary>
-    public static VisionBackend ResolveBackend(SuiteConfig cfg, RunLogger log)
+    public static VisionBackend ResolveBackend(SuiteConfig cfg, RunLogger log) =>
+        ResolveBackend(cfg, log, () => ApiKeyStore.ReadOrEnvironment("cluster", "CLUSTER_VISION_API_KEY"));
+
+    /// <summary>Same as <see cref="ResolveBackend(SuiteConfig, RunLogger)"/>, with the cluster bearer key read
+    /// through <paramref name="readClusterKey"/> only when the cluster route is selected.</summary>
+    internal static VisionBackend ResolveBackend(SuiteConfig cfg, RunLogger log, Func<string?> readClusterKey)
     {
         var compute = (cfg.VisionCompute ?? "auto").Trim().ToLowerInvariant();
         string gx10 = Gx10Client.Normalize(cfg.Gx10Endpoint);
@@ -104,6 +120,26 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         VisionBackend Cloud(VisionApiProvider provider) => provider == VisionApiProvider.OpenAi
             ? new(VisionComputeSource.OpenAi, provider, "https://api.openai.com/v1", cfg.OpenAiVisionModel, openAiKey, cfg.OpenAiVisionEffort, true)
             : new(VisionComputeSource.Anthropic, provider, "https://api.anthropic.com/v1", cfg.AnthropicVisionModel, anthropicKey, cfg.AnthropicVisionEffort, true);
+
+        if (compute == "cluster")
+        {
+            string? clusterKey = readClusterKey();
+            string? clusterEndpoint = cfg.ClusterVisionEndpoint?.Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(clusterEndpoint) || string.IsNullOrWhiteSpace(clusterKey))
+            {
+                log.Warn("Bot", "Vision compute: cluster relay endpoint or bearer key is missing, falling back safely.");
+            }
+            else if (IsClusterReady(clusterEndpoint, clusterKey))
+            {
+                string model = string.IsNullOrWhiteSpace(cfg.ClusterVisionModel) ? cfg.NavSupervisorVisionModel : cfg.ClusterVisionModel;
+                log.Info("Bot", $"Vision compute: cluster relay ({clusterEndpoint}), model '{model}' is ready off-bench.");
+                return new(VisionComputeSource.Cluster, VisionApiProvider.OpenAi, $"{clusterEndpoint}/v1", model, clusterKey, "none", true);
+            }
+            else
+            {
+                log.Warn("Bot", "Vision compute: cluster relay did not pass its readiness check, falling back safely.");
+            }
+        }
 
         if (compute == "custom")
         {
@@ -171,6 +207,24 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         return backend.Gpu;
     }
 
+    private static bool IsClusterReady(string endpoint, string key)
+    {
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+            || uri.Scheme is not ("http" or "https")
+            || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
+            return false;
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{endpoint}/health");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var resp = ClusterHttp.Send(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            return resp.StatusCode == HttpStatusCode.OK;
+        }
+        catch { return false; }
+    }
+
     private static bool IsRemoteEndpoint(string? endpoint)
     {
         if (string.IsNullOrWhiteSpace(endpoint)) return false;
@@ -217,7 +271,11 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             return new VisionStep(action, done, text.Trim());
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { _log.Trace("Bot", $"VisionNav error: {ex.Message}"); return null; }
+        catch (Exception ex)
+        {
+            _log.Trace("Bot", _useClusterRequest ? "VisionNav: cluster request or capture failed." : $"VisionNav error: {ex.Message}");
+            return null;
+        }
         finally { try { if (File.Exists(png)) File.Delete(png); } catch { } }
     }
 
@@ -249,7 +307,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     {
         if (_provider != VisionApiProvider.Ollama)
         {
-            _log.Info("Bot", "VisionNav: cloud request completed — no local model is resident, so there is nothing to unload before measurement.");
+            _log.Info("Bot", "VisionNav: remote API request completed. There is no local model to unload before measurement.");
             return;
         }
         try
@@ -288,7 +346,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         catch (Exception ex) { _log.Trace("Bot", $"VisionNav unload error: {ex.Message}"); }
     }
 
-    private async Task<string?> RequestDecisionAsync(string prompt, string imageB64, CancellationToken ct)
+    internal async Task<string?> RequestDecisionAsync(string prompt, string imageB64, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, _provider switch
         {
@@ -299,7 +357,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
 
         if (_provider == VisionApiProvider.OpenAi)
         {
-            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
             var body = new Dictionary<string, object>
             {
                 ["model"] = _model,
@@ -314,7 +372,12 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
                     }}
                 }
             };
-            if (_effort != "none" && SupportsOpenAiEffort(_model)) body["reasoning_effort"] = _effort;
+            if (_useClusterRequest)
+            {
+                body["reasoning_effort"] = "none";
+                body["chat_template_kwargs"] = new { enable_thinking = false };
+            }
+            else if (_effort != "none" && SupportsOpenAiEffort(_model)) body["reasoning_effort"] = _effort;
             else if (_effort != "none") _log.Trace("Bot", $"VisionNav: OpenAI effort '{_effort}' is unavailable for model '{_model}', so it was not sent.");
             req.Content = JsonContent(body);
         }
@@ -346,16 +409,24 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             req.Content = JsonContent(new { model = _model, prompt, images = new[] { imageB64 }, stream = false, options });
         }
 
-        using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode) { _log.Trace("Bot", $"VisionNav {_provider} HTTP {(int)resp.StatusCode}."); return null; }
+        using var resp = await (_useClusterRequest ? ClusterHttp : Http).SendAsync(req, ct).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            _log.Trace("Bot", $"VisionNav {(_useClusterRequest ? "Cluster" : _provider.ToString())} HTTP {(int)resp.StatusCode}.");
+            return null;
+        }
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
         var root = doc.RootElement;
-        return _provider switch
+        var decision = _provider switch
         {
             VisionApiProvider.OpenAi => root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString(),
             VisionApiProvider.Anthropic => root.GetProperty("content")[0].GetProperty("text").GetString(),
             _ => root.TryGetProperty("response", out var response) ? response.GetString() : null
         };
+        // Decision text also reaches the run log and CLI, so discard any credential echoed by the relay.
+        return _useClusterRequest && !string.IsNullOrEmpty(_apiKey)
+            ? decision?.Replace(_apiKey, "[redacted]", StringComparison.Ordinal)
+            : decision;
     }
 
     private static StringContent JsonContent(object value) => new(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");

@@ -297,7 +297,8 @@ public sealed class SuiteConfig
 
     /// <summary>
     /// High-level choice of WHERE the vision model that drives menu/desktop nav runs: "auto" (default), "gpu",
-    /// "gx10", "custom", "openai", or "anthropic". "gpu" = the LOCAL bench GPU (unloaded before the measured window). "gx10" = the lab GX10 /
+    /// "gx10", "custom", "cluster", "openai", or "anthropic". "cluster" = an explicitly selected off-bench relay.
+    /// "gpu" = the LOCAL bench GPU (unloaded before the measured window). "gx10" = the lab GX10 /
     /// Custom AI endpoint (<see cref="Gx10Endpoint"/>) — preferably off-bench, so the bench GPU is never touched; usable on any local
     /// card (incl. 6 GB). "auto" = use the GX10 when it is REACHABLE, else the local GPU. The GX10 is selected
     /// only when a live probe confirms it exists; if it does not, the local GPU handles the vision model. This is
@@ -324,6 +325,12 @@ public sealed class SuiteConfig
     /// use it. It is intentionally generic: the hostname and model are supplied by the evaluator.</summary>
     public string CustomVisionEndpoint { get; set; } = "";
     public string CustomVisionModel { get; set; } = "qwen2.5vl:7b";
+
+    /// <summary>Base URL of the OpenAI-compatible vision relay, e.g. http://relay.example:19980.
+    /// Select visionCompute=cluster to use it. The bearer key comes from Credential Manager or CLUSTER_VISION_API_KEY.</summary>
+    public string ClusterVisionEndpoint { get; set; } = "";
+    /// <summary>Vision model served by the cluster relay. If blank, uses <see cref="NavSupervisorVisionModel"/>.</summary>
+    public string ClusterVisionModel { get; set; } = "cluster-qwen4-35b-a3b";
 
     /// <summary>When enabled, persist the complete trace-level run timeline under Results\Logs. Enabled by default
     /// for reviewer/beta builds so a failure report has enough launch, bot, vision, capture, and validation evidence.</summary>

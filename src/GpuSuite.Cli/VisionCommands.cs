@@ -161,7 +161,7 @@ internal static partial class Program
             if (string.IsNullOrWhiteSpace(device)) { Console.Error.WriteLine("No capture device (set settings.captureCardDevice or --device)."); return 1; }
             var backend = Engine.Automation.VisionNavSupervisor.ResolveBackend(cfg, log);
             var visModel = a.Get("--model") ?? backend.Model;
-            var sup = new Engine.Automation.VisionNavSupervisor(backend.Endpoint, visModel, grabber, cfg.NavSupervisorVisionWidth, backend.Gpu, log, backend.Provider, backend.ApiKey, backend.Effort);
+            var sup = new Engine.Automation.VisionNavSupervisor(backend with { Model = visModel }, grabber, cfg.NavSupervisorVisionWidth, log);
             Console.WriteLine($"\nVISION NAV — model '{visModel}' on {backend.Source} ({backend.Endpoint}), goal: \"{navGoal}\"");
             var step = await sup.NextStepAsync(navGoal, default);
             if (step is null) { Console.WriteLine("RESULT: FAIL — no decision (grab/HTTP/parse failed; see warnings)."); return 1; }

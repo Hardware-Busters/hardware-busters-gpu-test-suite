@@ -125,7 +125,7 @@
                         <TextBlock Text="Where the vision model that reads game menus runs. It is unloaded before each measured benchmark window, so it never competes with the run."
                                    Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,8" TextWrapping="Wrap"/>
 
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <WrapPanel Margin="0,2,0,0">
                             <RadioButton GroupName="VisionCompute" Content="Local GPU" Margin="0,0,20,0"
                                          IsChecked="{Binding IsComputeGpu, Mode=TwoWay}"/>
                             <RadioButton GroupName="VisionCompute" Content="Custom AI (local Ollama)" Margin="0,0,20,0"
@@ -138,9 +138,11 @@
                                          IsChecked="{Binding IsComputeAnthropic, Mode=TwoWay}"/>
                             <RadioButton GroupName="VisionCompute" Content="Custom local Ollama" Margin="0,0,20,0"
                                          IsChecked="{Binding IsComputeCustom, Mode=TwoWay}"/>
+                            <RadioButton GroupName="VisionCompute" Content="Cluster" Margin="0,0,20,0"
+                                         IsChecked="{Binding IsComputeCluster, Mode=TwoWay}"/>
                             <RadioButton GroupName="VisionCompute" Content="Auto (Custom AI/API/local)"
                                          IsChecked="{Binding IsComputeAuto, Mode=TwoWay}"/>
-                        </StackPanel>
+                        </WrapPanel>
 
                         <TextBlock Text="{Binding EffectiveComputeText}" Foreground="{StaticResource StatusReadyBrush}"
                                    FontWeight="SemiBold" Margin="0,10,0,0" TextWrapping="Wrap"/>
@@ -218,6 +220,18 @@
                         </Grid>
                         <TextBlock Text="These separate custom-local fields are used only by the Custom local Ollama option; they do not change the Custom AI endpoint or model checked above."
                                    Style="{StaticResource CaptionTextStyle}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                <TextBlock Text="CLUSTER RELAY ENDPOINT" Style="{StaticResource LabelTextStyle}"/>
+                                <TextBox Text="{Binding Config.ClusterVisionEndpoint, UpdateSourceTrigger=LostFocus}"
+                                         ToolTip="Enter the relay base URL, e.g. http://relay.example:19980. Set the bearer key in Credential Manager (GpuTestSuite/cluster) or CLUSTER_VISION_API_KEY."/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="CLUSTER VISION MODEL" Style="{StaticResource LabelTextStyle}"/>
+                                <TextBox Text="{Binding Config.ClusterVisionModel, UpdateSourceTrigger=LostFocus}"/>
+                            </StackPanel>
+                        </Grid>
                         <TextBlock Text="{Binding CloudKeyStatus}" Style="{StaticResource CaptionTextStyle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                         <TextBlock Text="Save cloud keys here to Windows Credential Manager, choose the model and effort, then select the provider. For another local AI/Ollama box, enter its endpoint + vision model and choose Custom local Ollama. Captured menu frames go only to the selected cloud provider while navigating; no key or cloud AI runs during the measured window."
                                    Style="{StaticResource CaptionTextStyle}" Foreground="{StaticResource StatusNotInstalledBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>

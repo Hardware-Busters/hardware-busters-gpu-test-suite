@@ -157,7 +157,12 @@ public sealed class HardwareValidator
             try
             {
                 var backend = GpuSuite.Engine.Automation.VisionNavSupervisor.ResolveBackend(_cfg, _log);
-                if (backend.Provider != GpuSuite.Engine.Automation.VisionNavSupervisor.VisionApiProvider.Ollama)
+                if (backend.Source == GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Cluster)
+                {
+                    up = true; // ResolveBackend already checked the authenticated relay health.
+                    detail = $"Cluster relay is ready for '{backend.Model}' ({backend.Endpoint})";
+                }
+                else if (backend.Provider != GpuSuite.Engine.Automation.VisionNavSupervisor.VisionApiProvider.Ollama)
                 {
                     // Do not make a billable cloud inference merely to preflight. A configured key is the
                     // available local proof; each real nav request is still fail-closed on HTTP/auth failure.
