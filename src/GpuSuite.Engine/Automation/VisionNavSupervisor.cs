@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -44,6 +45,9 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     private readonly string? _apiKey;
     private readonly string _effort;
     private readonly bool _useClusterRequest;
+
+    /// <summary>Longest wait for one decision before the step is retried. Tests shorten it.</summary>
+    internal TimeSpan RequestTimeout { get; init; } = Http.Timeout;
 
     public VisionNavSupervisor(VisionBackend backend, CaptureCardGrabber grabber, int scaleWidth, RunLogger log)
         : this(backend.Endpoint, backend.Model, grabber, scaleWidth, backend.Gpu, log, backend.Provider, backend.ApiKey, backend.Effort)
@@ -125,20 +129,16 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         {
             string? clusterKey = readClusterKey();
             string? clusterEndpoint = cfg.ClusterVisionEndpoint?.Trim().TrimEnd('/');
-            if (string.IsNullOrWhiteSpace(clusterEndpoint) || string.IsNullOrWhiteSpace(clusterKey))
+            string clusterModel = string.IsNullOrWhiteSpace(cfg.ClusterVisionModel) ? cfg.NavSupervisorVisionModel : cfg.ClusterVisionModel;
+            string? problem = string.IsNullOrWhiteSpace(clusterEndpoint) || string.IsNullOrWhiteSpace(clusterKey)
+                ? "endpoint or bearer key is missing"
+                : FindClusterProblem(clusterEndpoint, clusterKey, clusterModel, log);
+            if (problem is null)
             {
-                log.Warn("Bot", "Vision compute: cluster relay endpoint or bearer key is missing, falling back safely.");
+                log.Info("Bot", $"Vision compute: cluster relay ({clusterEndpoint}), model '{clusterModel}' is ready.");
+                return new(VisionComputeSource.Cluster, VisionApiProvider.OpenAi, $"{clusterEndpoint}/v1", clusterModel, clusterKey, "none", true);
             }
-            else if (IsClusterReady(clusterEndpoint, clusterKey))
-            {
-                string model = string.IsNullOrWhiteSpace(cfg.ClusterVisionModel) ? cfg.NavSupervisorVisionModel : cfg.ClusterVisionModel;
-                log.Info("Bot", $"Vision compute: cluster relay ({clusterEndpoint}), model '{model}' is ready off-bench.");
-                return new(VisionComputeSource.Cluster, VisionApiProvider.OpenAi, $"{clusterEndpoint}/v1", model, clusterKey, "none", true);
-            }
-            else
-            {
-                log.Warn("Bot", "Vision compute: cluster relay did not pass its readiness check, falling back safely.");
-            }
+            log.Warn("Bot", $"Vision compute: cluster relay {problem}, falling back safely.");
         }
 
         if (compute == "custom")
@@ -187,42 +187,75 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
                    VisionApiProvider.Ollama, endpoint, cfg.NavSupervisorVisionModel, null, "none", gpu);
     }
 
-    /// <summary>
-    /// The HIGH-LEVEL placement selector the operator controls via <see cref="SuiteConfig.VisionCompute"/>
-    /// ("auto" | "gpu" | "gx10"). The GX10 is chosen ONLY when a live probe confirms it is reachable:
-    /// <list type="bullet">
-    /// <item><b>gx10</b> — use the GX10 if reachable; if not, log a warning and fall back to the local GPU.</item>
-    /// <item><b>auto</b> — use the GX10 if reachable, else the local GPU (silent, expected fallback).</item>
-    /// <item><b>gpu</b> — never probe the box; place on the local card per <see cref="ResolvePlacement"/>.</item>
-    /// </list>
-    /// Returns whether the model runs on a GPU (true) vs CPU (false), and yields the effective endpoint + the
-    /// source label. This is the single decision point the run path and the App share, so "GX10 if it exists,
-    /// else GPU" behaves identically everywhere.
-    /// </summary>
-    public static bool ResolveCompute(SuiteConfig cfg, RunLogger log, out string endpoint, out VisionComputeSource source)
-    {
-        var backend = ResolveBackend(cfg, log);
-        endpoint = backend.Endpoint;
-        source = backend.Source;
-        return backend.Gpu;
-    }
-
-    private static bool IsClusterReady(string endpoint, string key)
+    /// <summary>Why the cluster relay cannot be used, or null when it is healthy and ready for
+    /// <paramref name="model"/>. A relay that reports its loaded model must already have this one loaded, because
+    /// asking for another model makes a shared cluster swap for minutes. Other relays must list the model.</summary>
+    private static string? FindClusterProblem(string endpoint, string key, string model, RunLogger log)
     {
         if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https")
             || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0)
-            return false;
+            return "URL is invalid";
+
+        if (ClusterEndpointRisk(uri) is string risk) log.Warn("Bot", $"Vision compute: {risk}");
 
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"{endpoint}/health");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            using var resp = ClusterHttp.Send(req, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return resp.StatusCode == HttpStatusCode.OK;
+            var health = GetFromCluster($"{endpoint}/health", key, timeout.Token);
+            if (health.Status != HttpStatusCode.OK) return $"health check answered HTTP {(int)health.Status}";
+            if (LoadedModel(health.Body) is string loaded)
+                return loaded == model ? null : $"does not have model '{model}' loaded";
+
+            var models = GetFromCluster($"{endpoint}/v1/models", key, timeout.Token);
+            return models.Status == HttpStatusCode.OK && ListsModel(models.Body, model) ? null : $"does not list model '{model}'";
         }
-        catch { return false; }
+        catch { return "did not pass its readiness check"; }
+    }
+
+    /// <summary>What the operator should know about a usable cluster endpoint, or null when it is remote and encrypted.</summary>
+    internal static string? ClusterEndpointRisk(Uri endpoint)
+    {
+        if (IsThisPc(endpoint))
+            return "The cluster endpoint is on this PC. A tunnel to another machine is fine, but a model served here stays on the GPU under test during the measurement.";
+        return endpoint.Scheme == Uri.UriSchemeHttp
+            ? $"The cluster key and menu frames travel unencrypted to {endpoint.Host}. Use https unless that network is trusted."
+            : null;
+    }
+
+    private static bool IsThisPc(Uri endpoint)
+    {
+        if (endpoint.IsLoopback) return true;
+        try { return Dns.GetHostAddresses(endpoint.DnsSafeHost).Intersect(Dns.GetHostAddresses(Dns.GetHostName())).Any(); }
+        catch (SocketException) { return false; }   // an unknown host fails the readiness check anyway
+    }
+
+    private static (HttpStatusCode Status, string Body) GetFromCluster(string url, string key, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        using var resp = ClusterHttp.Send(req, ct);
+        using var reader = new StreamReader(resp.Content.ReadAsStream(ct));
+        return (resp.StatusCode, reader.ReadToEnd());
+    }
+
+    /// <summary>The loaded model named by a health reply, empty when the relay reports that none is loaded, or null
+    /// when it does not report this at all.</summary>
+    private static string? LoadedModel(string healthBody)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(healthBody);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("residentModel", out var loaded) ? loaded.GetString() ?? "" : null;
+        }
+        catch (JsonException) { return null; }   // a generic relay may answer /health with plain text or nothing
+    }
+
+    private static bool ListsModel(string modelsBody, string model)
+    {
+        using var doc = JsonDocument.Parse(modelsBody);
+        return doc.RootElement.GetProperty("data").EnumerateArray().Any(entry => entry.GetProperty("id").GetString() == model);
     }
 
     private static bool IsRemoteEndpoint(string? endpoint)
@@ -307,7 +340,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     {
         if (_provider != VisionApiProvider.Ollama)
         {
-            _log.Info("Bot", "VisionNav: remote API request completed. There is no local model to unload before measurement.");
+            _log.Info("Bot", "VisionNav: the model is managed by its API server, so the suite does not unload it before measurement.");
             return;
         }
         try
@@ -346,7 +379,28 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         catch (Exception ex) { _log.Trace("Bot", $"VisionNav unload error: {ex.Message}"); }
     }
 
+    /// <summary>Ask the model for one decision. A reply slower than <see cref="RequestTimeout"/> is logged and
+    /// returned as null, so the caller retries within its navigation budget. Only the caller's own cancellation throws.</summary>
     internal async Task<string?> RequestDecisionAsync(string prompt, string imageB64, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(RequestTimeout);
+        try
+        {
+            var reply = SendDecisionRequestAsync(prompt, imageB64, timeout.Token);
+            // Waiting for the model is progress. Without a ping the shorter hang watchdog would skip the game first.
+            while (await Task.WhenAny(reply, Task.Delay(RequestTimeout / 8)).ConfigureAwait(false) != reply)
+                GpuSuite.Core.RunHeartbeat.Ping();
+            return await reply.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _log.Warn("Bot", $"VisionNav: no reply from '{_model}' within {RequestTimeout.TotalSeconds:0.#} s. Retrying while the navigation time lasts.");
+            return null;
+        }
+    }
+
+    private async Task<string?> SendDecisionRequestAsync(string prompt, string imageB64, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, _provider switch
         {

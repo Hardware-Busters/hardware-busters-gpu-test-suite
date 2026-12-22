@@ -58,7 +58,7 @@ public sealed class OllamaNavSupervisor : INavSupervisor
             _log.Info("Bot", $"LLM supervisor ({_model}) → '{key ?? "(no valid key)"}' (raw: \"{text.Trim().Replace("\n", " ")}\").");
             return key;
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { _log.Trace("Bot", $"LLM supervisor error: {ex.Message}"); return null; }
     }
 

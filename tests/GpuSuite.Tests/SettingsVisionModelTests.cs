@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using GpuSuite.App.ViewModels;
+using GpuSuite.Core;
 using GpuSuite.Core.Config;
 using GpuSuite.Core.Diagnostics;
 using GpuSuite.Core.Remote;
@@ -62,6 +63,7 @@ public sealed class SettingsVisionModelTests
 // The key is injected, so a developer's saved cluster credential is never read or sent to the test relay.
 public sealed class ClusterVisionTests
 {
+    private const string Model = "cluster-qwen4-35b-a3b";
     private readonly string _testKey = $"loopback-test-{Guid.NewGuid():N}";
 
     [Theory]
@@ -75,7 +77,7 @@ public sealed class ClusterVisionTests
         using var relay = new LoopbackRelay(acceptedKey ? _testKey : "different-test-key");
         using var log = new RunLogger(null, echoToConsole: false);
         var cfg = ClusterConfig(relay.Endpoint + "///");
-        var health = relay.ReplyAsync(acceptedKey ? status : HttpStatusCode.OK);
+        var health = relay.ReplyAsync(acceptedKey ? status : HttpStatusCode.OK, HealthReply(Model));
 
         var backend = VisionNavSupervisor.ResolveBackend(cfg, log, () => _testKey);
 
@@ -89,7 +91,7 @@ public sealed class ClusterVisionTests
             Assert.Equal(VisionNavSupervisor.VisionComputeSource.Cluster, backend.Source);
             Assert.Equal(VisionNavSupervisor.VisionApiProvider.OpenAi, backend.Provider);
             Assert.Equal(relay.Endpoint + "/v1", backend.Endpoint);
-            Assert.Equal("cluster-qwen4-35b-a3b", backend.Model);
+            Assert.Equal(Model, backend.Model);
             Assert.Equal("none", backend.Effort);
             Assert.True(backend.Gpu);
         }
@@ -112,6 +114,98 @@ public sealed class ClusterVisionTests
         AssertLocalFallback(backend, log);
         if (!hasKey) Assert.Contains(log.Timeline, entry => entry.Message.Contains("bearer key is missing"));
         Assert.All(log.Timeline, entry => Assert.DoesNotContain(_testKey, entry.Message));
+    }
+
+    [Theory]
+    [InlineData(Model, true)]
+    [InlineData("another-model", false)]
+    [InlineData(null, false)]
+    public async Task ClusterMustAlreadyHaveTheModelLoaded(string? loadedModel, bool ready)
+    {
+        using var relay = new LoopbackRelay(_testKey);
+        using var log = new RunLogger(null, echoToConsole: false);
+        var health = relay.ReplyAsync(HttpStatusCode.OK, HealthReply(loadedModel));
+
+        var backend = VisionNavSupervisor.ResolveBackend(ClusterConfig(relay.Endpoint), log, () => _testKey);
+
+        await health;
+        AssertClusterOrFallback(backend, log, ready, "does not have model");
+    }
+
+    [Theory]
+    [InlineData(null, Model, true)]
+    [InlineData("OK", Model, true)]
+    [InlineData("{}", "another-model", false)]
+    public async Task RelayWithoutLoadedModelReportMustListTheModel(string? healthBody, string listedModel, bool ready)
+    {
+        using var relay = new LoopbackRelay(_testKey);
+        using var log = new RunLogger(null, echoToConsole: false);
+        string models = JsonSerializer.Serialize(new { data = new[] { new { id = "first-model" }, new { id = listedModel } } });
+        var replies = Task.Run(async () =>
+        {
+            await relay.ReplyAsync(HttpStatusCode.OK, healthBody);
+            return await relay.ReplyAsync(HttpStatusCode.OK, models);
+        });
+
+        var backend = VisionNavSupervisor.ResolveBackend(ClusterConfig(relay.Endpoint), log, () => _testKey);
+
+        var request = await replies;
+        Assert.Equal("/v1/models", request.Path);
+        Assert.True(request.Authorized);
+        AssertClusterOrFallback(backend, log, ready, "does not list model");
+    }
+
+    public static TheoryData<string, string?> EndpointRisks => new()
+    {
+        { "http://127.0.0.1:1", "on this PC" },
+        { $"https://{Dns.GetHostName()}:1", "on this PC" },
+        { "http://192.0.2.1", "unencrypted" },
+        { "https://192.0.2.1", null }
+    };
+
+    [Theory]
+    [MemberData(nameof(EndpointRisks))]
+    public void ClusterEndpointRiskNamesLocalAndUnencryptedRelays(string endpoint, string? warning)
+    {
+        string? risk = VisionNavSupervisor.ClusterEndpointRisk(new Uri(endpoint));
+
+        if (warning is null) Assert.Null(risk);
+        else Assert.Contains(warning, risk);
+    }
+
+    [Fact]
+    public void ClusterEndpointRiskIsLoggedBeforeTheKeyIsSent()
+    {
+        using var log = new RunLogger(null, echoToConsole: false);
+
+        VisionNavSupervisor.ResolveBackend(ClusterConfig("http://127.0.0.1:1"), log, () => _testKey);
+
+        Assert.Contains("on this PC", log.Timeline.First(entry => entry.Level == LogLevel.Warn).Message);
+    }
+
+    [Fact]
+    public async Task SlowReplyIsRetriedButCallerCancellationStillThrows()
+    {
+        using var relay = new LoopbackRelay(_testKey);
+        using var log = new RunLogger(null, echoToConsole: false);
+        var backend = new VisionNavSupervisor.VisionBackend(VisionNavSupervisor.VisionComputeSource.Cluster,
+            VisionNavSupervisor.VisionApiProvider.OpenAi, relay.Endpoint + "/v1", Model, _testKey, "none", true);
+        var supervisor = new VisionNavSupervisor(backend, new CaptureCardGrabber(null, "", log), 800, log)
+        { RequestTimeout = TimeSpan.FromSeconds(2) };
+
+        RunHeartbeat.Begin();
+        try
+        {
+            Assert.Null(await supervisor.RequestDecisionAsync("Find the menu", "AQID", CancellationToken.None));
+            Assert.False(RunHeartbeat.IsStale(1500));   // the hang watchdog must not end the game during the wait
+        }
+        finally { RunHeartbeat.End(); }
+
+        Assert.Contains(log.Timeline, entry => entry.Level == LogLevel.Warn && entry.Message.Contains("no reply from"));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => supervisor.RequestDecisionAsync("Find the menu", "AQID", cancelled.Token));
     }
 
     [Fact]
@@ -140,13 +234,14 @@ public sealed class ClusterVisionTests
         var cfg = ClusterConfig(relay.Endpoint);
         cfg.ClusterVisionModel = " ";
         cfg.NavSupervisorVisionModel = "fallback-vision-model";
-        var health = relay.ReplyAsync(HttpStatusCode.OK);
+        var health = relay.ReplyAsync(HttpStatusCode.OK, HealthReply(cfg.NavSupervisorVisionModel));
         var backend = VisionNavSupervisor.ResolveBackend(cfg, log, () => _testKey);
         Assert.True((await health).Authorized);
         Assert.Equal(cfg.NavSupervisorVisionModel, backend.Model);
         var grabber = new CaptureCardGrabber(null, "", log);
         var supervisor = new VisionNavSupervisor(backend, grabber, 800, log);
-        var completion = relay.ReplyAsync(HttpStatusCode.OK, answer: $"DONE {_testKey}");
+        string chatReply = JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = $"DONE {_testKey}" } } } });
+        var completion = relay.ReplyAsync(HttpStatusCode.OK, chatReply);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         string? decision = await supervisor.RequestDecisionAsync("Find the menu", "AQID", timeout.Token);
@@ -172,7 +267,7 @@ public sealed class ClusterVisionTests
         Assert.Equal("Find the menu", parts[0].GetProperty("text").GetString());
         Assert.Equal("image_url", parts[1].GetProperty("type").GetString());
         Assert.Equal("data:image/png;base64,AQID", parts[1].GetProperty("image_url").GetProperty("url").GetString());
-        Assert.Contains(log.Timeline, entry => entry.Message.Contains("no local model to unload"));
+        Assert.Contains(log.Timeline, entry => entry.Message.Contains("does not unload it"));
         Assert.All(log.Timeline, entry => Assert.DoesNotContain(_testKey, entry.Message));
     }
 
@@ -183,6 +278,19 @@ public sealed class ClusterVisionTests
         NavSupervisorVisionGpu = "off",
         NavSupervisorRemoteFallbackEndpoint = ""
     };
+
+    private static string HealthReply(string? loadedModel) => JsonSerializer.Serialize(new { status = "ready", residentModel = loadedModel });
+
+    private static void AssertClusterOrFallback(VisionNavSupervisor.VisionBackend backend, RunLogger log, bool ready, string problem)
+    {
+        if (ready)
+        {
+            Assert.Equal(VisionNavSupervisor.VisionComputeSource.Cluster, backend.Source);
+            return;
+        }
+        AssertLocalFallback(backend, log);
+        Assert.Contains(log.Timeline, entry => entry.Message.Contains(problem));
+    }
 
     private static void AssertLocalFallback(VisionNavSupervisor.VisionBackend backend, RunLogger log)
     {
@@ -212,7 +320,7 @@ public sealed class ClusterVisionTests
             _listener.Start();
         }
 
-        public async Task<RelayRequest> ReplyAsync(HttpStatusCode status, string? answer = null, bool requireBearer = true)
+        public async Task<RelayRequest> ReplyAsync(HttpStatusCode status, string? replyBody = null, bool requireBearer = true)
         {
             var context = await _listener.GetContextAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             try
@@ -223,10 +331,9 @@ public sealed class ClusterVisionTests
                 string body = await reader.ReadToEndAsync().ConfigureAwait(false);
                 var response = context.Response;
                 response.StatusCode = (int)(authorized || !requireBearer ? status : HttpStatusCode.Unauthorized);
-                if (answer is not null)
+                if (replyBody is not null)
                 {
-                    string json = JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = answer } } } });
-                    byte[] bytes = Encoding.UTF8.GetBytes(json);
+                    byte[] bytes = Encoding.UTF8.GetBytes(replyBody);
                     response.ContentType = "application/json";
                     response.ContentLength64 = bytes.Length;
                     await response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);

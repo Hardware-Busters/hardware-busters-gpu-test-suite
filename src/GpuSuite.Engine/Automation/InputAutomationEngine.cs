@@ -19,6 +19,8 @@ public sealed class BotRunResult
     /// scene runner rejects the run (Invalid) instead of persisting a false pass off a menu/loading screen.</summary>
     public bool Aborted { get; set; }
     public string? AbortReason { get; set; }
+    /// <summary>True when the time window ended before a script that does not loop had run all its actions.</summary>
+    public bool CutShort { get; set; }
     public List<BotTraversalStats> Traversals { get; } = new();
 }
 
@@ -243,7 +245,7 @@ public sealed class InputAutomationEngine : IDisposable
                     iteration++;
                     foreach (var a in script.Actions)
                     {
-                        if (ct.IsCancellationRequested || DateTime.UtcNow >= deadline) break;
+                        if (ct.IsCancellationRequested || DateTime.UtcNow >= deadline) { result.CutShort = !mayLoop; break; }
                         await ExecuteAsync(a, sw, result, ct).ConfigureAwait(false);
                     }
                 }
@@ -1458,7 +1460,7 @@ public sealed class InputAutomationEngine : IDisposable
             }
             VisionStep? step;
             try { step = await nav.NextStepAsync(goal, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { _log.Trace("Bot", $"Vision nav step error ({ex.Message})."); step = null; }
 
             if (step is null) { await Delay(1200, ct).ConfigureAwait(false); continue; }   // grab/infer hiccup — retry

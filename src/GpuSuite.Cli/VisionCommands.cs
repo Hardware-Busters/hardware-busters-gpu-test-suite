@@ -264,6 +264,16 @@ internal static partial class Program
     private const string SynthFrameB64 =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
+    /// <summary>The vision backend for in-world movement, or null after an error message when the selected one is
+    /// not Ollama, the only API <see cref="Engine.Automation.Gx10InWorldNavigator"/> speaks.</summary>
+    private static Engine.Automation.VisionNavSupervisor.VisionBackend? ResolveInWorldBackend(SuiteConfig cfg, RunLogger log, string command)
+    {
+        var backend = Engine.Automation.VisionNavSupervisor.ResolveBackend(cfg, log);
+        if (backend.Provider == Engine.Automation.VisionNavSupervisor.VisionApiProvider.Ollama) return backend;
+        Console.Error.WriteLine($"{command}: in-world movement needs an Ollama server, but {backend.Source} is selected. Set visionCompute to gx10, custom or gpu.");
+        return null;
+    }
+
     /// <summary>LIVE smoke-test of the Tier-1 in-world navigator end to end: pick the GX10 (when reachable) via the
     /// same compute resolver the run path uses, grab a capture-card frame (or a synthetic one with <c>--synth</c>),
     /// ask the box for the next MOVEMENT, and print the parsed decision + raw reply. <c>--count N</c> repeats;
@@ -285,14 +295,13 @@ internal static partial class Program
             frameB64 = Convert.ToBase64String(await File.ReadAllBytesAsync(framePath));
         }
 
-        _ = Engine.Automation.VisionNavSupervisor.ResolveCompute(cfg, log, out var endpoint, out var src);
-        string model = cfg.NavSupervisorVisionModel;
+        if (ResolveInWorldBackend(cfg, log, "inworld-nav") is not { } backend) return 1;
         var device = a.Get("--device") ?? cfg.CaptureCardDevice;
         var grabber = new Engine.Vision.CaptureCardGrabber(cfg.FfmpegPath, device, log);
-        var nav = new Engine.Automation.Gx10InWorldNavigator(endpoint, model, grabber, cfg.NavInWorldVisionWidth, log) { StuckThreshold = cfg.NavStuckThreshold };
+        var nav = new Engine.Automation.Gx10InWorldNavigator(backend.Endpoint, backend.Model, grabber, cfg.NavInWorldVisionWidth, log) { StuckThreshold = cfg.NavStuckThreshold };
 
         string srcLabel = frameB64 is not null ? $"FILE {Path.GetFileName(framePath)}" : synth ? "SYNTHETIC frame" : "capture card";
-        Console.WriteLine($"\nIn-world nav probe — compute={src} ({endpoint}), model '{model}', source={srcLabel}.");
+        Console.WriteLine($"\nIn-world nav probe — compute={backend.Source} ({backend.Endpoint}), model '{backend.Model}', source={srcLabel}.");
         Console.WriteLine($"Goal: {goal}\n");
 
         for (int i = 1; i <= count; i++)
@@ -342,11 +351,11 @@ internal static partial class Program
         string? record = a.Get("--record");
         bool keyboard = a.Has("--keyboard");
 
-        _ = Engine.Automation.VisionNavSupervisor.ResolveCompute(cfg, log, out var endpoint, out var src);
+        if (ResolveInWorldBackend(cfg, log, "inworld-drive") is not { } backend) return 1;
         var grabber = new Engine.Vision.CaptureCardGrabber(cfg.FfmpegPath, device, log);
-        var nav = new Engine.Automation.Gx10InWorldNavigator(endpoint, cfg.NavSupervisorVisionModel, grabber, cfg.NavInWorldVisionWidth, log) { StuckThreshold = cfg.NavStuckThreshold };
+        var nav = new Engine.Automation.Gx10InWorldNavigator(backend.Endpoint, backend.Model, grabber, cfg.NavInWorldVisionWidth, log) { StuckThreshold = cfg.NavStuckThreshold };
 
-        Console.WriteLine($"\nIn-world DRIVE — pid {pid}, {(keyboard ? "keyboard/WASD" : "gamepad")}, {seconds}s, compute={src} ({endpoint}), model '{cfg.NavSupervisorVisionModel}', {cfg.NavInWorldVisionWidth}px, stuck-reflex thr {cfg.NavStuckThreshold:0.00}.");
+        Console.WriteLine($"\nIn-world DRIVE — pid {pid}, {(keyboard ? "keyboard/WASD" : "gamepad")}, {seconds}s, compute={backend.Source} ({backend.Endpoint}), model '{backend.Model}', {cfg.NavInWorldVisionWidth}px, stuck-reflex thr {cfg.NavStuckThreshold:0.00}.");
         Console.WriteLine($"Goal: {goal}\n  (INJECTING movement into the foreground game.)\n");
 
         var beforePng = Path.Combine(Path.GetTempPath(), $"drive_before_{DateTime.Now:HHmmss}.png");

@@ -65,26 +65,16 @@ public sealed class SceneRunner
         // to appear (live Black Myth launch stall, 2026-07-14).
         if (!gameLaunchedOrSimulated)
         {
-            run.ValidationIssues.Add("Game did not launch and was not simulated.");
-            run.Verdict = RunVerdict.Invalid;
-            run.EndedUtc = DateTime.UtcNow;
-            Persist(runDir, run);
             log.Error("Scene", $"Run {repeat} INVALID — game process absent; skipping readiness, capture, and bot deadline.");
-            monitorOperation.Complete(run.Verdict.ToString());
-            return run;
+            return RejectBeforeCapture(run, runDir, monitorOperation, ["Game did not launch and was not simulated."]);
         }
 
         // (3) Apply graphics preset + resolution, then verify. Failure ⇒ Invalid, no capture.
         var settings = await new SettingsNavigator(log).ApplyAndVerifyAsync(game, res, realGame, gamePid, ct).ConfigureAwait(false);
         if (!settings.Ok)
         {
-            run.ValidationIssues.AddRange(settings.Issues);
-            run.Verdict = RunVerdict.Invalid;
-            run.EndedUtc = DateTime.UtcNow;
-            Persist(runDir, run);
             log.Warn("Validate", $"Run {repeat} INVALID — {string.Join("; ", settings.Issues)}");
-            monitorOperation.Complete(run.Verdict.ToString());
-            return run;
+            return RejectBeforeCapture(run, runDir, monitorOperation, settings.Issues);
         }
 
         // (5) readiness
@@ -228,7 +218,12 @@ public sealed class SceneRunner
                     await WaitForShaderPrecompileAsync(scene, wu, realGame, gamePid, log, ct).ConfigureAwait(false);
                 else if (wmode != "none")
                 {
-                    await RunWarmupGameplayAsync(scene, wu, realGame, gamePid, log, ct, sharedPad).ConfigureAwait(false);
+                    string? warmupFailure = await RunWarmupGameplayAsync(scene, wu, realGame, gamePid, log, ct, sharedPad).ConfigureAwait(false);
+                    if (warmupFailure is not null)
+                    {
+                        log.Warn("Warmup", $"NEVER-FAKE: the warm-up failed ({warmupFailure}), so the game may still show a menu or loading screen → run REJECTED (Invalid) before the measured capture.");
+                        return RejectBeforeCapture(run, runDir, monitorOperation, [$"Bot navigation aborted in the warm-up ({warmupFailure}). The measured route was not started."]);
+                    }
                     ranGameplayWarmup = true;
                 }
                 double warmEl = (DateTime.UtcNow - warmStartUtc).TotalSeconds;
@@ -523,6 +518,17 @@ public sealed class SceneRunner
         return run;
     }
 
+    /// <summary>Record a run as Invalid when its measured capture must not start.</summary>
+    private static RunResult RejectBeforeCapture(RunResult run, string runDir, MonitoringOperationScope monitorOperation, IEnumerable<string> issues)
+    {
+        run.ValidationIssues.AddRange(issues);
+        run.Verdict = RunVerdict.Invalid;
+        run.EndedUtc = DateTime.UtcNow;
+        Persist(runDir, run);
+        monitorOperation.Complete(run.Verdict.ToString());
+        return run;
+    }
+
     private static void Persist(string runDir, RunResult run)
     {
         Json.Save(Path.Combine(runDir, "run_summary.json"), run);
@@ -732,7 +738,7 @@ public sealed class SceneRunner
             var grabber = new CaptureCardGrabber(_cfg.FfmpegPath, _cfg.CaptureCardDevice, log);
             if (!grabber.FfmpegResolved) { log.Warn("Bot", "navSupervisor=vision but ffmpeg not resolved — vision nav disabled."); return null; }
             var backend = VisionNavSupervisor.ResolveBackend(_cfg, log);
-            log.Info("Bot", $"Nav supervisor ENABLED — VISION model '{backend.Model}' on {backend.Source} via {backend.Endpoint} (sees the screen + goal-seeks menus/desktop; unloaded before the benchmark window).");
+            log.Info("Bot", $"Nav supervisor ENABLED — VISION model '{backend.Model}' on {backend.Source} via {backend.Endpoint} (sees the screen + goal-seeks menus/desktop).");
             return new VisionNavSupervisor(backend, grabber, _cfg.NavSupervisorVisionWidth, log);
         }
         if (string.Equals(mode, "ollama", StringComparison.OrdinalIgnoreCase))
@@ -856,10 +862,10 @@ public sealed class SceneRunner
     /// <summary>
     /// "gameplay" warm-up mode: run the configured warm-up bot (nav-to-in-world + a deterministic moving
     /// traversal) on its own InputAutomationEngine, with NO frame/power capture, so cold shaders compile + asset
-    /// caches warm before the measured route. Best-effort — a warm-up that throws is logged and swallowed; the
-    /// measured run's own validity gates (GPU-idle floor / outlier flagging / never-fake) still protect the number.
+    /// caches warm before the measured route. Returns null on success, else why it failed. The measured route
+    /// assumes this bot left the game in-world, so the caller must reject the run on a failure.
     /// </summary>
-    private async Task RunWarmupGameplayAsync(SceneProfile scene, SceneWarmupConfig wu, bool realGame, int? gamePid, RunLogger log, CancellationToken ct, IGamepad? sharedPad = null)
+    private async Task<string?> RunWarmupGameplayAsync(SceneProfile scene, SceneWarmupConfig wu, bool realGame, int? gamePid, RunLogger log, CancellationToken ct, IGamepad? sharedPad = null)
     {
         // Keep the per-game hang-watchdog (RunHeartbeat) fresh for the whole warm-up: the warm-up is a known
         // DRIVING phase, but its post-nav traversal injects pad movement with NO OCR/frame progress (and frames
@@ -870,27 +876,25 @@ public sealed class SceneRunner
         {
             log.Info("Warmup", $"No warm-up script set — fixed in-place render wait {wu.DurationSeconds:0}s (uncaptured).");
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, wu.DurationSeconds)), ct).ConfigureAwait(false);
-            return;
-        }
-        var script = BotScriptLibrary.Resolve(wu.Script);
-        if (script is null)
-        {
-            log.Warn("Warmup", $"Warm-up script '{wu.Script}' not found — falling back to a {wu.DurationSeconds:0}s wait.");
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, wu.DurationSeconds)), ct).ConfigureAwait(false);
-            return;
+            return null;
         }
         // Generous bound: nav-to-in-world (readiness) + the warm-up traversal + margin.
         var timeout = TimeSpan.FromSeconds(scene.ReadinessTimeoutSeconds + wu.DurationSeconds + 60);
         try
         {
+            var script = BotScriptLibrary.Resolve(wu.Script);
+            if (script is null) return $"script '{wu.Script}' was not found";
             using var engine = new InputAutomationEngine(log, inject: realGame)
             { TargetPid = gamePid, Vision = BuildVision(realGame, log), SharedPad = sharedPad, Supervisor = BuildSupervisor(log),
               Gx10Navigator = ScriptUsesInWorldNav(script) ? BuildInWorldNavigator(realGame, log) : null,
               DesktopGuardAnchors = ResolveDesktopAnchors(), DesktopGuardMinHits = _cfg.DesktopGuardMinHits, StripOsdFromOcr = _cfg.StripOsdFromOcr };
-            await engine.RunAsync(script, timeout, ct).ConfigureAwait(false);
+            var result = await engine.RunAsync(script, timeout, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (result.CutShort) return $"script '{wu.Script}' did not finish within {timeout.TotalSeconds:0} s";
+            return result.Aborted ? result.AbortReason ?? "no reason recorded" : null;
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { log.Warn("Warmup", $"Warm-up traversal error (continuing to the measured run): {ex.Message}"); }
+        catch (Exception ex) { return ex.Message; }
     }
 
     /// <summary>

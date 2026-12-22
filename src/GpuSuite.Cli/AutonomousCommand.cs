@@ -116,7 +116,7 @@ internal static partial class Program
         int validRuns = suite.Aggregates.Sum(a => a.ValidRuns);
         Console.WriteLine($"  Valid results preserved: {validRuns} run(s) across {passed.Count} game(s). No numbers were faked.");
         if (!string.IsNullOrWhiteSpace(suite.VisionCompute))
-            Console.WriteLine($"  Vision compute        : {suite.VisionCompute} (auto-selected; unloaded before each measured window).");
+            Console.WriteLine($"  Vision compute        : {suite.VisionCompute} (selected before the benchmarks).");
         Console.ForegroundColor = ConsoleColor.Cyan;
         Console.WriteLine(bar);
         Console.ForegroundColor = prev;
