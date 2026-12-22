@@ -2,10 +2,17 @@ using GpuSuite.App.Services;
 using GpuSuite.App.ViewModels;
 using GpuSuite.Core.Config;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 using GpuSuite.Core.Models;
+using GpuSuite.Engine.Automation;
 using GpuSuite.Engine.Diagnostics;
 using GpuSuite.Engine.Launch;
+using GpuSuite.Engine.Orchestration;
+using GpuSuite.Engine.Scenes;
+using GpuSuite.Engine.Validation;
 using GpuSuite.Load;
+using GpuSuite.Measurement;
+using GpuSuite.Measurement.Synthetic;
 using GpuSuite.Reporting;
 using Xunit;
 
@@ -14,7 +21,7 @@ namespace GpuSuite.Tests;
 /// <summary>Regression locks for the 2026-09-21 code-review honesty fixes: a failed launch must fail
 /// honestly (never implicit synthetic), the UI compare must gate FPS on verified settings, a cooler
 /// step without measured power must neither settle nor interpolate, and the cooler power badge must
-/// be fail-closed.</summary>
+/// be fail-closed. Also the 2026-12-22 fixes: a slow model reply is retried, and a failed warm-up rejects the run.</summary>
 public sealed class ReviewFixRegressionTests : IDisposable
 {
     private readonly string _originalCwd = Directory.GetCurrentDirectory();
@@ -181,4 +188,91 @@ public sealed class ReviewFixRegressionTests : IDisposable
             check => check.Name == "Capture target" && check.Status == CheckStatus.Blocker);
     }
 
+    [Fact]
+    public async Task VisionNavTimeout_IsRetriedInsteadOfEndingTheScript()
+    {
+        var script = new BotScript { Id = "vision-timeout", Loop = false, VisionGoal = "main menu", Actions = [BotAction.Begin()] };
+        var navigator = new TimeoutThenDoneNavigator();
+        using var log = new RunLogger(null, echoToConsole: false);
+        using var engine = new InputAutomationEngine(log, inject: false) { FastForward = true, Supervisor = navigator };
+
+        var result = await engine.RunAsync(script, TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        Assert.Equal(3, navigator.Calls);
+        Assert.False(result.Aborted);
+        Assert.NotNull(result.StartOffsetSec);
+    }
+
+    [Fact]
+    public async Task OnlyAScriptThatDoesNotLoopCanBeCutShort()
+    {
+        using var log = new RunLogger(null, echoToConsole: false);
+        using var engine = new InputAutomationEngine(log, inject: false);
+        BotScript Script(bool loop) => new() { Id = "window", Loop = loop, Actions = [BotAction.Begin()] };
+
+        Assert.True((await engine.RunAsync(Script(loop: false), TimeSpan.Zero, CancellationToken.None)).CutShort);
+        Assert.False((await engine.RunAsync(Script(loop: true), TimeSpan.Zero, CancellationToken.None)).CutShort);
+    }
+
+    // A required OCR gate without an OCR reader aborts before any desktop input is sent.
+    private const string GateScript = """{ "id": "warmup", "loop": false, "actions": [{ "type": "WaitForText", "text": "RESUME", "required": true, "durationMs": 1 }] }""";
+
+    [Theory]
+    [InlineData(GateScript, 0, "cannot be evaluated")]
+    [InlineData(GateScript, -60, "did not finish")]   // cancels the runner's 60 s margin, so no time is left
+    [InlineData("{", 0, "JSON")]
+    [InlineData(null, 0, "was not found")]
+    public async Task FailedWarmup_RejectsTheRunBeforeTheMeasuredCapture(string? scriptJson, int warmupSeconds, string reason)
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"gpusuite-warmup-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            string script = Path.Combine(root, "warmup");
+            if (scriptJson is not null) File.WriteAllText(script + ".json", scriptJson);
+            var scene = new SceneProfile
+            {
+                Id = "scene", Kind = SceneKind.BotDriven, CaptureSeconds = 0, ReadinessTimeoutSeconds = 0,
+                Warmup = new SceneWarmupConfig { Enabled = true, Script = script, DurationSeconds = warmupSeconds }
+            };
+            var frames = new RecordingFrameProvider();
+            var providers = new ProviderSet { Frames = frames, Power = new SyntheticPowerProvider(), Telemetry = new SyntheticTelemetryProvider() };
+            var cfg = new SuiteConfig();
+            using var log = new RunLogger(null, echoToConsole: false);
+
+            var run = await new SceneRunner(cfg, new RunValidator(cfg.Validation)).RunAsync(
+                new GameProfile { Id = "game" }, scene, null, new Resolution { Name = "1080p", Width = 1920, Height = 1080 }, 1, 1,
+                providers, new WorkloadHint(), gameLaunchedOrSimulated: true, realGame: true, gamePid: null,
+                "Test GPU", new RunPaths(root, "Test GPU"), log, CancellationToken.None);
+
+            Assert.Equal(RunVerdict.Invalid, run.Verdict);
+            // The single-launch path relaunches the game on this phrase, so the retry warms up again.
+            string issue = Assert.Single(run.ValidationIssues);
+            Assert.StartsWith("Bot navigation aborted", issue);
+            Assert.Contains(reason, issue);
+            Assert.False(frames.Started);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class TimeoutThenDoneNavigator : INavSupervisor, IVisionNavigator
+    {
+        public int Calls { get; private set; }
+        public Task<VisionStep?> NextStepAsync(string goal, CancellationToken ct) =>
+            ++Calls == 1 ? throw new TaskCanceledException("request timed out") : Task.FromResult<VisionStep?>(new(null, true, "DONE"));
+        public Task<string?> SuggestKeyAsync(IReadOnlyList<string> screenText, string goal, CancellationToken ct) => Task.FromResult<string?>(null);
+    }
+
+    private sealed class RecordingFrameProvider : IFrameCaptureProvider
+    {
+        private readonly SyntheticFrameProvider _inner = new();
+        public bool Started { get; private set; }
+        public string Name => _inner.Name;
+        public bool IsLive => _inner.IsLive;
+        public Task<ISampleSession<FrameSample>> StartAsync(FrameCaptureTarget target, CancellationToken ct)
+        {
+            Started = true;
+            return _inner.StartAsync(target, ct);
+        }
+    }
 }

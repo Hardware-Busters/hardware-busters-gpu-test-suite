@@ -122,7 +122,7 @@
                 <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                     <StackPanel>
                         <TextBlock Text="VISION COMPUTE (menu-nav AI model)" Style="{StaticResource LabelTextStyle}"/>
-                        <TextBlock Text="Where the vision model that reads game menus runs. It is unloaded before each measured benchmark window, so it never competes with the run."
+                        <TextBlock Text="Where the vision model that reads game menus runs. The suite unloads an Ollama model before each measured benchmark window. Cloud and cluster servers manage their own models."
                                    Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,8" TextWrapping="Wrap"/>
 
                         <WrapPanel Margin="0,2,0,0">
@@ -225,7 +225,7 @@
                             <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                 <TextBlock Text="CLUSTER RELAY ENDPOINT" Style="{StaticResource LabelTextStyle}"/>
                                 <TextBox Text="{Binding Config.ClusterVisionEndpoint, UpdateSourceTrigger=LostFocus}"
-                                         ToolTip="Enter the relay base URL, e.g. http://relay.example:19980. Set the bearer key in Credential Manager (GpuTestSuite/cluster) or CLUSTER_VISION_API_KEY."/>
+                                         ToolTip="Enter the relay base URL, e.g. http://relay.example:19980. Use https unless the network is trusted. Set the bearer key in Credential Manager (GpuTestSuite/cluster) or CLUSTER_VISION_API_KEY."/>
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="CLUSTER VISION MODEL" Style="{StaticResource LabelTextStyle}"/>

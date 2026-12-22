@@ -117,7 +117,7 @@ public sealed class TestOrchestrator
             {
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Gx10 => $"Custom AI (off-bench, {backend.Endpoint})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.CustomLocal => $"Custom local Ollama ({backend.Endpoint})",
-                GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Cluster => $"Cluster AI (off-bench, {backend.Endpoint})",
+                GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Cluster => $"Cluster AI ({backend.Endpoint})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.OpenAi => $"OpenAI API ({backend.Model})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Anthropic => $"Anthropic API ({backend.Model})",
                 GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.LocalCpu => "Local CPU",
@@ -797,31 +797,30 @@ public sealed class TestOrchestrator
                     run = new RunResult { GpuName = gpuName, GameId = game.Id, SceneId = scene.Id, ResolutionName = res.Name, RepeatIndex = idx, VariantId = variant?.Id ?? "", VariantName = variant?.Name ?? "", Verdict = RunVerdict.Invalid };
                     run.ValidationIssues.Add("Run threw: " + ex.Message);
                 }
+
+                // A same-launch re-run script assumes that the preceding route reached its post-run state
+                // (for MSFS this is the persistent "Ready to fly" scene).  If a fail-closed bot gate
+                // aborts before that state, repeatedly running the re-run script can only wait on an
+                // unreachable anchor for its whole timeout, and a re-run also skips the scene warm-up.
+                // Reset the shared title so the next attempt, warmup pass or not, applies the cold
+                // navigation bot again.  This trades one Xbox/launcher relaunch for a real recovery path
+                // and never treats a menu/loading screen as a benchmark.
+                bool botRouteAbort = run.ValidationIssues.Any(issue => issue.Contains("Bot navigation aborted", StringComparison.OrdinalIgnoreCase));
+                if (botRouteAbort && attempt < maxAttempts)
+                {
+                    _log.Warn("Run", "Single-launch route aborted before its reusable post-run state — restarting the game so the next retry uses the cold navigation bot rather than the re-run script.");
+                    launcher.Cleanup(game, launch);
+                    shared = null;
+                }
                 if (isWarmup)
                 {
-                    _log.Info("Run", $"Warmup pass {attempt}/{warmups} (avg {run.Frames.AvgFps:0.0} fps) — DISCARDED so the measured re-runs are warm (not aggregated, not counted). Game kept alive for the re-runs.");
+                    _log.Info("Run", $"Warmup pass {attempt}/{warmups} (avg {run.Frames.AvgFps:0.0} fps) — DISCARDED so the measured re-runs are warm (not aggregated, not counted).");
                     continue;   // single-launch: game stays alive; the warm cache carries into the re-run repeats
                 }
                 runs.Add(run);
                 ThrowIfExternalSessionBlocked(run);
                 if (run.Verdict == RunVerdict.Invalid && attempt <= warmups + repeats)
-                {
-                    _log.Warn("Run", $"Run {idx} invalid; will auto-repeat WITHOUT relaunch (budget {autoRepeatBudget}).");
-
-                    // A same-launch re-run script assumes that the preceding route reached its post-run state
-                    // (for MSFS this is the persistent "Ready to fly" scene).  If a fail-closed bot gate
-                    // aborts before that state, repeatedly running the re-run script can only wait on an
-                    // unreachable anchor for its whole timeout.  Reset the shared title so the next attempt
-                    // applies the cold navigation bot again.  This trades one Xbox/launcher relaunch for a
-                    // real recovery path and never treats a menu/loading screen as a benchmark.
-                    bool botRouteAbort = run.ValidationIssues.Any(issue => issue.Contains("Bot navigation aborted", StringComparison.OrdinalIgnoreCase));
-                    if (botRouteAbort && shared is not null)
-                    {
-                        _log.Warn("Run", "Single-launch route aborted before its reusable post-run state — restarting the game so the next retry uses the cold navigation bot rather than the re-run script.");
-                        launcher.Cleanup(game, shared);
-                        shared = null;
-                    }
-                }
+                    _log.Warn("Run", $"Run {idx} invalid; will auto-repeat {(botRouteAbort ? "after a relaunch" : "WITHOUT relaunch")} (budget {autoRepeatBudget}).");
             }
         }
         finally

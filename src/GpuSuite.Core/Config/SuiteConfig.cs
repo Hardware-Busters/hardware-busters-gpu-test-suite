@@ -326,10 +326,10 @@ public sealed class SuiteConfig
     public string CustomVisionEndpoint { get; set; } = "";
     public string CustomVisionModel { get; set; } = "qwen2.5vl:7b";
 
-    /// <summary>Base URL of the OpenAI-compatible vision relay, e.g. http://relay.example:19980.
-    /// Select visionCompute=cluster to use it. The bearer key comes from Credential Manager or CLUSTER_VISION_API_KEY.</summary>
+    /// <summary>Base URL of the OpenAI-compatible vision relay, e.g. http://relay.example:19980. Use https unless the
+    /// network is trusted. Select visionCompute=cluster to use it. The bearer key comes from Credential Manager or CLUSTER_VISION_API_KEY.</summary>
     public string ClusterVisionEndpoint { get; set; } = "";
-    /// <summary>Vision model served by the cluster relay. If blank, uses <see cref="NavSupervisorVisionModel"/>.</summary>
+    /// <summary>Vision model the cluster relay must already have loaded. If blank, uses <see cref="NavSupervisorVisionModel"/>.</summary>
     public string ClusterVisionModel { get; set; } = "cluster-qwen4-35b-a3b";
 
     /// <summary>When enabled, persist the complete trace-level run timeline under Results\Logs. Enabled by default

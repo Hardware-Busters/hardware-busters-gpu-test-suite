@@ -159,7 +159,7 @@ public sealed class HardwareValidator
                 var backend = GpuSuite.Engine.Automation.VisionNavSupervisor.ResolveBackend(_cfg, _log);
                 if (backend.Source == GpuSuite.Engine.Automation.VisionNavSupervisor.VisionComputeSource.Cluster)
                 {
-                    up = true; // ResolveBackend already checked the authenticated relay health.
+                    up = true; // ResolveBackend already checked the relay's health and model.
                     detail = $"Cluster relay is ready for '{backend.Model}' ({backend.Endpoint})";
                 }
                 else if (backend.Provider != GpuSuite.Engine.Automation.VisionNavSupervisor.VisionApiProvider.Ollama)
