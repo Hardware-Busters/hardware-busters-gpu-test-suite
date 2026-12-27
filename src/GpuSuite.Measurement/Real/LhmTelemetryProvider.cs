@@ -122,30 +122,38 @@ public sealed class LhmTelemetryProvider : ITelemetryProvider, IDisposable
                 var gpu = GetGpu();
                 if (gpu is null) return false;
                 gpu.Update();
-                double? wPower = null;
-                int wPriority = int.MaxValue;
-                foreach (var sensor in gpu.Sensors)
-                {
-                    if (sensor.Value is null || sensor.SensorType != SensorType.Power) continue;
-                    var n = sensor.Name ?? ""; float v = sensor.Value.Value;
-                    if (v <= 0) continue;
-                    int pri = n.Contains("Total", StringComparison.OrdinalIgnoreCase) ? 0
-                        : n.Contains("Board", StringComparison.OrdinalIgnoreCase) ? 1
-                        : n.Contains("Package", StringComparison.OrdinalIgnoreCase) || n.Contains("Pkg", StringComparison.OrdinalIgnoreCase) ? 2
-                        : n.Contains("TGP", StringComparison.OrdinalIgnoreCase) || n.Contains("TBP", StringComparison.OrdinalIgnoreCase) ? 3
-                        : int.MaxValue;
-                    if (pri == int.MaxValue) continue;
-                    if (pri < wPriority || (pri == wPriority && (wPower is null || v > wPower)))
-                    {
-                        wPriority = pri;
-                        wPower = v;
-                    }
-                }
+                double? wPower = SelectPreferredBoardPowerW(gpu.Sensors
+                    .Where(s => s.SensorType == SensorType.Power && s.Value is not null)
+                    .Select(s => (s.Name ?? "", s.Value!.Value)));
                 if (wPower is > 0) { watts = wPower.Value; return true; }
                 return false;
             }
             catch { return false; }
         }
+    }
+
+    /// <summary>Shared prioritized selector for GPU board power across both LHM power and telemetry sessions:
+    /// Total &gt; Board &gt; Package/Pkg &gt; TGP/TBP, tie-broken by highest finite positive wattage.</summary>
+    internal static double? SelectPreferredBoardPowerW(IEnumerable<(string Name, float Value)> powerSensors)
+    {
+        double? best = null;
+        int bestPri = int.MaxValue;
+        foreach (var (name, v) in powerSensors)
+        {
+            if (!float.IsFinite(v) || v <= 0) continue;
+            int pri = name.Contains("Total", StringComparison.OrdinalIgnoreCase) ? 0
+                : name.Contains("Board", StringComparison.OrdinalIgnoreCase) ? 1
+                : name.Contains("Package", StringComparison.OrdinalIgnoreCase) || name.Contains("Pkg", StringComparison.OrdinalIgnoreCase) ? 2
+                : name.Contains("TGP", StringComparison.OrdinalIgnoreCase) || name.Contains("TBP", StringComparison.OrdinalIgnoreCase) ? 3
+                : int.MaxValue;
+            if (pri == int.MaxValue) continue;
+            if (pri < bestPri || (pri == bestPri && (best is null || v > best)))
+            {
+                bestPri = pri;
+                best = v;
+            }
+        }
+        return best;
     }
 
     private TelemetrySample ReadSample(double timeSec)
@@ -280,10 +288,14 @@ public sealed class LhmTelemetryProvider : ITelemetryProvider, IDisposable
 
     private static void ReadGpu(IHardware hw, TelemetrySample s)
     {
+        float? coreTemp = null, fallbackTemp = null;
+        var powerSensors = new List<(string Name, float Value)>();
         foreach (var sensor in hw.Sensors)
         {
             if (sensor.Value is null) continue;
-            var n = sensor.Name ?? ""; float v = sensor.Value.Value;
+            float v = sensor.Value.Value;
+            if (!float.IsFinite(v)) continue;
+            var n = sensor.Name ?? "";
             switch (sensor.SensorType)
             {
                 case SensorType.Temperature:
@@ -291,8 +303,10 @@ public sealed class LhmTelemetryProvider : ITelemetryProvider, IDisposable
                         s.GpuHotspotC ??= v;
                     else if (n.Contains("Memory", StringComparison.OrdinalIgnoreCase) || n.Contains("VRAM", StringComparison.OrdinalIgnoreCase))
                         s.GpuVramTempC ??= v;
-                    else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Equals("GPU", StringComparison.OrdinalIgnoreCase) || s.GpuTempC is null)
-                        s.GpuTempC ??= v;
+                    else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Equals("GPU", StringComparison.OrdinalIgnoreCase))
+                        coreTemp ??= v;
+                    else
+                        fallbackTemp ??= v;
                     break;
                 case SensorType.Load:
                     // NOTE: Load-typed "GPU Board Power"/"GPU Power" are PERCENTAGES of the power limit,
@@ -304,10 +318,7 @@ public sealed class LhmTelemetryProvider : ITelemetryProvider, IDisposable
                     else if (n.Contains("Core", StringComparison.OrdinalIgnoreCase)) s.GpuCoreClockMhz ??= v;
                     break;
                 case SensorType.Power:
-                    if (n.Contains("Board", StringComparison.OrdinalIgnoreCase) || n.Contains("Total", StringComparison.OrdinalIgnoreCase) ||
-                        n.Contains("Package", StringComparison.OrdinalIgnoreCase) || n.Contains("Pkg", StringComparison.OrdinalIgnoreCase) ||
-                        n.Contains("TGP", StringComparison.OrdinalIgnoreCase) || n.Contains("TBP", StringComparison.OrdinalIgnoreCase))
-                        s.GpuBoardPowerW ??= v;
+                    powerSensors.Add((n, v));
                     break;
                 case SensorType.Voltage:
                     if (n.Contains("Core", StringComparison.OrdinalIgnoreCase) || n.Contains("VDDC", StringComparison.OrdinalIgnoreCase) || n.Contains("GFX", StringComparison.OrdinalIgnoreCase))
@@ -332,6 +343,8 @@ public sealed class LhmTelemetryProvider : ITelemetryProvider, IDisposable
                     break;
             }
         }
+        s.GpuTempC = coreTemp ?? fallbackTemp;
+        s.GpuBoardPowerW = SelectPreferredBoardPowerW(powerSensors);
     }
 
     public void Dispose()

@@ -297,7 +297,8 @@ public sealed class InputAutomationEngine : IDisposable
         }
     }
 
-    private readonly HashSet<string> _held = new();
+    // Tracks every held key together with whether it was pressed via VK or scancode so teardown sends matching KeyUp.
+    private readonly Dictionary<string, bool> _held = new(StringComparer.OrdinalIgnoreCase);
 
     private async Task ExecuteAsync(BotAction a, Stopwatch sw, BotRunResult result, CancellationToken ct)
     {
@@ -309,7 +310,7 @@ public sealed class InputAutomationEngine : IDisposable
                 // injected input — incl. the global ViGEm pad, which the game only POLLS while its window is active —
                 // and focus can be stolen at any moment mid-nav by an operator/remote window (TeamViewer-restored
                 // session GUI on the bench display, 2026-07-02: BMW menu ate 3/3 A-taps 4 of 5 runs, FH6 ate 25).
-                _log.Trace("Bot", $"KeyDown {a.Key}{(a.Vk ? " [vk]" : "")}{label}"); if (Inject && a.Key is not null) { EnsureGameForeground(); KeyDown(a.Key, a.Vk); _held.Add(a.Key); }
+                _log.Trace("Bot", $"KeyDown {a.Key}{(a.Vk ? " [vk]" : "")}{label}"); if (Inject && a.Key is not null) { EnsureGameForeground(); KeyDown(a.Key, a.Vk); _held[a.Key] = a.Vk; }
                 break;
             case BotActionType.KeyUp:
                 _log.Trace("Bot", $"KeyUp {a.Key}{(a.Vk ? " [vk]" : "")}{label}"); if (Inject && a.Key is not null) { EnsureGameForeground(); KeyUp(a.Key, a.Vk); _held.Remove(a.Key); }
@@ -331,7 +332,7 @@ public sealed class InputAutomationEngine : IDisposable
                 break;
             case BotActionType.MouseClick:
                 _log.Trace("Bot", $"MouseClick {a.Button ?? "left"} {a.DurationMs}ms{label}");
-                if (Inject) { EnsureGameForeground(); MouseButton(a.Button, true); await Delay(Math.Max(10, a.DurationMs), ct).ConfigureAwait(false); MouseButton(a.Button, false); }
+                if (Inject) { EnsureGameForeground(); MouseButton(a.Button, true); try { await Delay(Math.Max(10, a.DurationMs), ct).ConfigureAwait(false); } finally { MouseButton(a.Button, false); } }
                 else await Delay(a.DurationMs, ct).ConfigureAwait(false);
                 break;
             case BotActionType.Wait:
@@ -375,7 +376,7 @@ public sealed class InputAutomationEngine : IDisposable
                 // whole hold — hold the game foreground THROUGH the press, not just at the edge (280ms tap ↔ one focus
                 // steal = eaten press).
                 _log.Trace("Bot", $"PadButtonTap {a.Key} {a.DurationMs}ms{label}");
-                if (PadInject && a.Key is not null) { EnsureGameForeground(); _pad!.Button(a.Key, true); await DelayHoldingForeground(a.DurationMs, ct).ConfigureAwait(false); _pad!.Button(a.Key, false); }
+                if (PadInject && a.Key is not null) { EnsureGameForeground(); _pad!.Button(a.Key, true); try { await DelayHoldingForeground(a.DurationMs, ct).ConfigureAwait(false); } finally { _pad!.Button(a.Key, false); } }
                 else await Delay(a.DurationMs, ct).ConfigureAwait(false);
                 break;
             case BotActionType.PadLeftStick:
@@ -655,7 +656,7 @@ public sealed class InputAutomationEngine : IDisposable
         else if (Inject)
         {
             var keys = MoveKeys(x, y);
-            foreach (var k in keys) { KeyDown(k, false); _held.Add(k); }
+            foreach (var k in keys) { KeyDown(k, false); _held[k] = false; }
             try { await Delay(ms, ct).ConfigureAwait(false); }
             finally { foreach (var k in keys) { KeyUp(k, false); _held.Remove(k); } }
         }
@@ -674,8 +675,8 @@ public sealed class InputAutomationEngine : IDisposable
     /// <summary>A brief jump (pad A / Space tap).</summary>
     private async Task JumpAsync(CancellationToken ct)
     {
-        if (PadInject) { _pad!.Button("A", true); await Delay(80, ct).ConfigureAwait(false); _pad!.Button("A", false); }
-        else if (Inject) { KeyDown("Space", false); await Delay(80, ct).ConfigureAwait(false); KeyUp("Space", false); }
+        if (PadInject) { _pad!.Button("A", true); try { await Delay(80, ct).ConfigureAwait(false); } finally { _pad!.Button("A", false); } }
+        else if (Inject) { KeyDown("Space", false); try { await Delay(80, ct).ConfigureAwait(false); } finally { KeyUp("Space", false); } }
         else await Delay(80, ct).ConfigureAwait(false);
     }
 
@@ -684,7 +685,7 @@ public sealed class InputAutomationEngine : IDisposable
     {
         Forward(false);
         foreach (var k in _translationKeys.Concat(new[] { "W", "A", "S", "D" }).Distinct().ToList())
-            if (_held.Contains(k)) { try { KeyUp(k, false); } catch { } _held.Remove(k); }
+            if (_held.TryGetValue(k, out bool vk)) { try { KeyUp(k, vk); } catch { } _held.Remove(k); }
         _translationKeys.Clear();
         if (_pad is { Connected: true }) { try { _pad.LeftStick(0, 0); _pad.RightStick(0, 0); } catch { } }
     }
@@ -927,7 +928,7 @@ public sealed class InputAutomationEngine : IDisposable
         if (!Inject) return;
         var want = MoveKeys(x, y);
         foreach (var k in _translationKeys.Where(k => !want.Contains(k)).ToList()) { try { KeyUp(k, false); } catch { } _held.Remove(k); }
-        foreach (var k in want.Where(k => !_translationKeys.Contains(k))) { KeyDown(k, false); _held.Add(k); }
+        foreach (var k in want.Where(k => !_translationKeys.Contains(k))) { KeyDown(k, false); _held[k] = false; }
         _translationKeys = want;
     }
 
@@ -937,7 +938,7 @@ public sealed class InputAutomationEngine : IDisposable
         if (PadInject) { _pad!.LeftStick(0, on ? 1.0 : 0.0); }
         else if (Inject)
         {
-            if (on) { KeyDown("W", false); _held.Add("W"); }
+            if (on) { KeyDown("W", false); _held["W"] = false; }
             else { KeyUp("W", false); _held.Remove("W"); }
         }
     }
@@ -1533,7 +1534,7 @@ public sealed class InputAutomationEngine : IDisposable
     private void ReleaseAllHeldKeys()
     {
         if (!Inject) { _held.Clear(); return; }
-        foreach (var k in _held.ToArray()) { try { KeyUp(k); } catch { } }
+        foreach (var (key, vk) in _held.ToArray()) { try { KeyUp(key, vk); } catch { } }
         _held.Clear();
     }
 
@@ -1650,6 +1651,7 @@ public sealed class InputAutomationEngine : IDisposable
                 for (int i = 0; i < 6 && h == IntPtr.Zero; i++)
                 {
                     System.Threading.Thread.Sleep(500);
+                    proc.Refresh();
                     h = proc.MainWindowHandle;
                     if (h == IntPtr.Zero) h = FindMainWindowForPid(pid);
                 }
@@ -1704,7 +1706,7 @@ public sealed class InputAutomationEngine : IDisposable
             finally
             {
                 if (haveSavedTimeout)
-                    try { SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, savedTimeout, IntPtr.Zero, SPIF_SENDCHANGE); } catch { }
+                    try { SystemParametersInfo(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, (IntPtr)savedTimeout, SPIF_SENDCHANGE); } catch { }
             }
         }
         catch (BotGateAbortException) { throw; }   // strict-mode refusal — must reach RunAsync's Aborted path, not the swallow below

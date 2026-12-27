@@ -70,9 +70,9 @@ public sealed class ProfilePackManager
         if (!File.Exists(archivePath)) throw new FileNotFoundException("Profile-pack archive was not found.", archivePath);
         Directory.CreateDirectory(ImportedPacksRoot);
 
-        string stagingParent = Path.Combine(Path.GetTempPath(), "GpuSuiteProfilePacks");
-        Directory.CreateDirectory(stagingParent);
-        string staging = Path.Combine(stagingParent, Guid.NewGuid().ToString("N"));
+        // Stage on the same volume under ImportedPacksRoot (leading dot is ignored by Discover()) so
+        // Directory.Move is atomic and never fails with cross-volume IOException when workspace is off ${LOCAL_WINDOWS_PATH}/.
+        string staging = Path.Combine(ImportedPacksRoot, ".staging-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
 
         try
@@ -145,11 +145,19 @@ public sealed class ProfilePackManager
     {
         var pack = Find(packId);
         string fullDestination = Path.GetFullPath(destinationPath);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullDestination)!);
-        if (File.Exists(fullDestination)) File.Delete(fullDestination);
-
-        using var archive = ZipFile.Open(fullDestination, ZipArchiveMode.Create);
-        AddPackToArchive(archive, pack);
+        string dir = Path.GetDirectoryName(fullDestination)!;
+        Directory.CreateDirectory(dir);
+        string tempPath = Path.Combine(dir, $".{Path.GetFileName(fullDestination)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var archive = ZipFile.Open(tempPath, ZipArchiveMode.Create))
+                AddPackToArchive(archive, pack);
+            File.Move(tempPath, fullDestination, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) { try { File.Delete(tempPath); } catch { } }
+        }
     }
 
     public void SetEnabled(string packId, bool enabled)
@@ -412,21 +420,40 @@ public sealed class ProfilePackManager
 
     private static void ExtractSafely(string archivePath, string destination)
     {
+        ExtractSafely(archivePath, destination, MaxArchiveEntries, MaxEntryBytes, MaxArchiveBytes);
+    }
+
+    internal static void ExtractSafely(string archivePath, string destination, int maxEntries, long maxEntryBytes, long maxArchiveBytes)
+    {
         string root = Path.GetFullPath(destination) + Path.DirectorySeparatorChar;
         int count = 0;
         long total = 0;
+        byte[] buffer = new byte[81920];
         using var archive = ZipFile.OpenRead(archivePath);
         foreach (var entry in archive.Entries)
         {
-            if (++count > MaxArchiveEntries) throw new InvalidDataException("Profile pack contains too many files.");
-            if (entry.Length > MaxEntryBytes || (total += entry.Length) > MaxArchiveBytes)
+            if (++count > maxEntries) throw new InvalidDataException("Profile pack contains too many files.");
+            // Fast-fail on declared headers, then enforce the true decompressed byte count during streaming
+            // so a forged ZIP header (zip bomb) can never exceed the budget on disk.
+            if (entry.Length > maxEntryBytes || total + entry.Length > maxArchiveBytes)
                 throw new InvalidDataException("Profile pack exceeds the safe extraction size limit.");
             string output = Path.GetFullPath(Path.Combine(destination, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
             if (!output.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Profile pack contains an unsafe path.");
             if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(output); continue; }
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            entry.ExtractToFile(output, overwrite: false);
+            using var src = entry.Open();
+            using var dst = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            long entryWritten = 0;
+            int read;
+            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                entryWritten += read;
+                total += read;
+                if (entryWritten > maxEntryBytes || total > maxArchiveBytes)
+                    throw new InvalidDataException("Profile pack exceeds the safe extraction size limit.");
+                dst.Write(buffer, 0, read);
+            }
         }
     }
 

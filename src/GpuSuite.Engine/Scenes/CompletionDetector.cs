@@ -312,12 +312,13 @@ public sealed class CompletionDetector
         catch { return null; }
     }
 
-    /// <summary>Confirm the file size is stable (fully written) before parsing it.</summary>
+    /// <summary>Confirm the file is non-empty and its size is stable (fully written) before parsing it.</summary>
     private static async Task<bool> IsStableAsync(string path, CancellationToken ct)
     {
         try
         {
             long a = new FileInfo(path).Length;
+            if (a <= 0) return false;
             await Task.Delay(250, ct).ConfigureAwait(false);
             return a == new FileInfo(path).Length;
         }

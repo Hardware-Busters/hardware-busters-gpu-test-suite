@@ -262,7 +262,7 @@ public sealed class MeasurementFactory : IDisposable
         // is presentmon AND the OSD is off — in that case ProbeAll never started/probed RTSS, so _rtssLive is
         // false and the override would silently fall through to PresentMon (0 frames on a sandboxed title).
         // Start + probe RTSS on demand here so the override is self-sufficient.
-        if (preferRtssOverride && !_rtssLive && !_cfg.ForceSyntheticFrames && targetRunning)
+        if (preferRtss && preferRtssOverride && !_rtssLive && !_cfg.ForceSyntheticFrames && targetRunning)
         {
             EnsureRtssRunning();
             // A forced retry must never silently fall back to PresentMon just because RTSS's shared-memory
@@ -271,7 +271,7 @@ public sealed class MeasurementFactory : IDisposable
             _rtssLive = IsRtssRunning();
         }
         string rtssPath = ResolveRtss();
-        if (!_cfg.ForceSyntheticFrames && targetRunning && lateRtssOverride && File.Exists(rtssPath))
+        if (!_cfg.ForceSyntheticFrames && targetRunning && lateRtssOverride && !preferPresentMonOverride && File.Exists(rtssPath))
             frames = new LateRtssFrameProvider(rtssPath);
         else if (!_cfg.ForceSyntheticFrames && targetRunning && preferRtss && (preferRtssOverride || _rtssLive))
             frames = new RtssFrameProvider();
@@ -299,7 +299,7 @@ public sealed class MeasurementFactory : IDisposable
     /// </summary>
     public bool PrepareFrameBackend(string? profileProvider, bool forbidRtss, bool lateRtss, out string detail)
     {
-        if (lateRtss)
+        if (lateRtss && !forbidRtss)
         {
             // The whole point of this backend is that no RTSS hook exists until frame StartAsync, which the
             // scene runner calls only after navigation and warm-up. Clear a user-started copy now as well.
@@ -368,10 +368,15 @@ public sealed class MeasurementFactory : IDisposable
         try
         {
             if (t.Pid is int pid)
-                return System.Diagnostics.Process.GetProcesses().Any(p => p.Id == pid);
+            {
+                try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
+                catch { return false; }
+            }
             var baseName = Path.GetFileNameWithoutExtension(t.ProcessName);
-            return !string.IsNullOrEmpty(baseName) &&
-                   System.Diagnostics.Process.GetProcessesByName(baseName).Length > 0;
+            if (string.IsNullOrEmpty(baseName)) return false;
+            var procs = System.Diagnostics.Process.GetProcessesByName(baseName);
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
         }
         catch { return false; }
     }
@@ -383,10 +388,10 @@ public sealed class MeasurementFactory : IDisposable
         if (string.IsNullOrWhiteSpace(_cfg.RtssExePath)) return;
         try
         {
-            if (System.Diagnostics.Process.GetProcessesByName("RTSS").Length > 0) return;
+            if (IsRtssRunning()) return;
             var path = Environment.ExpandEnvironmentVariables(_cfg.RtssExePath);
             if (!File.Exists(path)) return;
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
+            using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
             {
                 UseShellExecute = true,
                 WindowStyle = System.Diagnostics.ProcessWindowStyle.Minimized,
@@ -399,7 +404,12 @@ public sealed class MeasurementFactory : IDisposable
 
     private static bool IsRtssRunning()
     {
-        try { return System.Diagnostics.Process.GetProcessesByName("RTSS").Any(); }
+        try
+        {
+            var procs = System.Diagnostics.Process.GetProcessesByName("RTSS");
+            try { return procs.Length > 0; }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
         catch { return false; }
     }
 
@@ -446,21 +456,24 @@ public sealed class MeasurementFactory : IDisposable
         {
             var computer = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsMotherboardEnabled = true };
             computer.Open();
-            foreach (var hw in computer.Hardware)
+            try
             {
-                hw.Update();
-                sb.AppendLine($"# {hw.HardwareType}: {hw.Name}");
-                foreach (var s in hw.Sensors.OrderBy(s => s.SensorType.ToString()))
-                    sb.AppendLine($"    [{s.SensorType,-12}] {s.Name,-32} = {(s.Value?.ToString("0.###") ?? "null")}");
-                foreach (var sub in hw.SubHardware)
+                foreach (var hw in computer.Hardware)
                 {
-                    sub.Update();
-                    sb.AppendLine($"  ## {sub.HardwareType}: {sub.Name}");
-                    foreach (var s in sub.Sensors.OrderBy(s => s.SensorType.ToString()))
-                        sb.AppendLine($"      [{s.SensorType,-12}] {s.Name,-32} = {(s.Value?.ToString("0.###") ?? "null")}");
+                    hw.Update();
+                    sb.AppendLine($"# {hw.HardwareType}: {hw.Name}");
+                    foreach (var s in hw.Sensors.OrderBy(s => s.SensorType.ToString()))
+                        sb.AppendLine($"    [{s.SensorType,-12}] {s.Name,-32} = {(s.Value?.ToString("0.###") ?? "null")}");
+                    foreach (var sub in hw.SubHardware)
+                    {
+                        sub.Update();
+                        sb.AppendLine($"  ## {sub.HardwareType}: {sub.Name}");
+                        foreach (var s in sub.Sensors.OrderBy(s => s.SensorType.ToString()))
+                            sb.AppendLine($"      [{s.SensorType,-12}] {s.Name,-32} = {(s.Value?.ToString("0.###") ?? "null")}");
+                    }
                 }
             }
-            computer.Close();
+            finally { try { computer.Close(); } catch { } }
         }
         catch (Exception ex) { sb.AppendLine("Sensor inventory failed: " + ex.Message); }
         return sb.ToString();

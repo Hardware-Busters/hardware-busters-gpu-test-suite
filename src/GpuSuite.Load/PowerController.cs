@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using GpuSuite.Core.Models;
+using GpuSuite.Measurement;
 
 namespace GpuSuite.Load;
 
@@ -56,7 +58,7 @@ public sealed class PowerController
         while (!ct.IsCancellationRequested && sw.Elapsed < duration)
         {
             double? w = _readWatts();
-            if (w is double cur && cur > 0)
+            if (w is double cur && double.IsFinite(cur) && cur > 0)
             {
                 ema = haveEma ? ema + FeedbackEma * (cur - ema) : cur;
                 haveEma = true;
@@ -100,11 +102,40 @@ public sealed class PowerController
         while (!ct.IsCancellationRequested && sw.Elapsed < rampDuration)
         {
             double? w = _readWatts();
-            if (w is double cur && cur > peak) peak = cur;
+            if (w is double cur && double.IsFinite(cur) && cur > peak) peak = cur;
             onTick?.Invoke(new PowerTick(sw.Elapsed.TotalSeconds, w, _load.Intensity, peak));
             try { await Task.Delay(IntervalMs, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
         }
         return peak;
+    }
+
+    /// <summary>
+    /// Wraps a live power session so a stalled provider (PMD COM freeze or dropped sensor) cannot keep
+    /// returning the same stale <see cref="ISampleSession{T}.Latest"/> reading indefinitely. Returns
+    /// <c>null</c> once no new sample has arrived for <paramref name="maxStale"/>.
+    /// </summary>
+    public static Func<double?> CreateFreshPowerReader(ISampleSession<PowerSample> session, TimeSpan? maxStale = null)
+    {
+        TimeSpan limit = maxStale ?? TimeSpan.FromSeconds(5);
+        int lastCount = -1;
+        long lastProgressTick = 0;
+        return () =>
+        {
+            int count = session.SampleCount;
+            if (count <= 0) return null;
+            long now = Stopwatch.GetTimestamp();
+            if (count != lastCount)
+            {
+                lastCount = count;
+                lastProgressTick = now;
+            }
+            else if (lastProgressTick != 0 && Stopwatch.GetElapsedTime(lastProgressTick, now) > limit)
+            {
+                return null;
+            }
+            double? w = session.Latest?.GpuTotalW;
+            return w is double d && double.IsFinite(d) && d > 0 ? d : null;
+        };
     }
 }

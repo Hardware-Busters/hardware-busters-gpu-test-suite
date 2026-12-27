@@ -63,10 +63,12 @@ public sealed class LhmPowerProvider : IPowerProvider
                 {
                     while (!_cts.IsCancellationRequested)
                     {
-                        var s = new PowerSample { TimeSec = _sw.Elapsed.TotalSeconds };
-                        if (_lhm.TryReadGpuBoardPowerW(out var w)) s.GpuTotalW = w;
-                        lock (_lock) _samples.Add(s);
-                        _monitor.Commit(s, s.TimeSec);
+                        if (_lhm.TryReadGpuBoardPowerW(out var w) && double.IsFinite(w) && w > 0)
+                        {
+                            var s = new PowerSample { TimeSec = _sw.Elapsed.TotalSeconds, GpuTotalW = w };
+                            lock (_lock) _samples.Add(s);
+                            _monitor.Commit(s, s.TimeSec);
+                        }
                         await Task.Delay(delay, _cts.Token).ConfigureAwait(false);
                     }
                 }

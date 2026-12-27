@@ -94,6 +94,10 @@ public sealed class SceneRunner
         log.Info("Capture", $"Starting telemetry ({providers.Telemetry.Name}) + power ({providers.Power.Name}).");
         await using var telSession = await providers.Telemetry.StartAsync(_cfg.TelemetryIntervalMs, hint, ct).ConfigureAwait(false);
         await using var pwrSession = await providers.Power.StartAsync(_cfg.PowerLogIntervalMs, hint, ct).ConfigureAwait(false);
+        var auxClock = System.Diagnostics.Stopwatch.StartNew();
+        double pwrFrameStartOffsetSec = 0;
+        double telFrameStartOffsetSec = 0;
+        bool warmupElapsedBeforeFrames = false;
 
         var osdMeta = new BenchmarkOsd.Meta
         {
@@ -130,6 +134,9 @@ public sealed class SceneRunner
         {
             log.Info("Capture", $"Starting frame capture ({providers.Frames.Name}); detecting benchmark window via '{scene.Completion.Method}'.");
             await using var frameSession = await providers.Frames.StartAsync(target, ct).ConfigureAwait(false);
+            double auxNow = auxClock.Elapsed.TotalSeconds;
+            pwrFrameStartOffsetSec = pwrSession.Latest?.TimeSec ?? auxNow;
+            telFrameStartOffsetSec = telSession.Latest?.TimeSec ?? auxNow;
             if (!string.IsNullOrWhiteSpace(frameSession.Diagnostics))
                 log.Info("Capture", $"{providers.Frames.Name} startup: {frameSession.Diagnostics}");
             await using var osd = BenchmarkOsd.Start(_cfg, osdMeta, frameSession, pwrSession, telSession, log);
@@ -174,10 +181,20 @@ public sealed class SceneRunner
                         () => frameSession.SampleCount, () => telSession.Latest?.GpuLoadPct, () => pwrSession.Latest?.GpuTotalW,
                         () => telSession.SampleCount, realGame ? gamePid : null, healthTimeout, ct, () => measuredGate.IsOpen,
                         realGame ? MeasuredMotionFloorFor(scene) : 0, scene.MeasuredMotionDelaySeconds, providers.Frames.Name);
-                    completion = await new CompletionDetector(log)
-                        .DetectAsync(scene.Completion, scene.CaptureSeconds, captureStartUtc, () => frameSession.SampleCount, ct, frameBaseline)
-                        .ConfigureAwait(false);
-                    if (health is not null) { healthIncident = await health.StopAsync().ConfigureAwait(false); measuredMotion = health.Motion; }
+                    try
+                    {
+                        completion = await new CompletionDetector(log)
+                            .DetectAsync(scene.Completion, scene.CaptureSeconds, captureStartUtc, () => frameSession.SampleCount, ct, frameBaseline)
+                            .ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        if (health is not null)
+                        {
+                            healthIncident = await health.StopAsync().ConfigureAwait(false);
+                            measuredMotion = health.Motion;
+                        }
+                    }
                 }
 
                 osd.Phase = "DONE";
@@ -215,7 +232,10 @@ public sealed class SceneRunner
                 var warmStartUtc = DateTime.UtcNow;
                 log.Info("Warmup", $"WARM-UP phase START — mode={wmode}, target {wu.DurationSeconds:0}s, script='{wu.Script ?? "(fixed wait)"}'. Frames/power are NOT in the reported numbers; warming shader+asset caches so the MEASURED window is steady-state GPU rendering, not shader-compile.");
                 if (wmode == "shaderprecompile")
+                {
                     await WaitForShaderPrecompileAsync(scene, wu, realGame, gamePid, log, ct).ConfigureAwait(false);
+                    warmupElapsedBeforeFrames = true;
+                }
                 else if (wmode != "none")
                 {
                     string? warmupFailure = await RunWarmupGameplayAsync(scene, wu, realGame, gamePid, log, ct, sharedPad).ConfigureAwait(false);
@@ -225,6 +245,7 @@ public sealed class SceneRunner
                         return RejectBeforeCapture(run, runDir, monitorOperation, [$"Bot navigation aborted in the warm-up ({warmupFailure}). The measured route was not started."]);
                     }
                     ranGameplayWarmup = true;
+                    warmupElapsedBeforeFrames = true;
                 }
                 double warmEl = (DateTime.UtcNow - warmStartUtc).TotalSeconds;
                 log.Info("Warmup", $"WARM-UP phase COMPLETE after {warmEl:0.0}s — starting the MEASURED capture now (fresh frame window; warm-up frames never captured).");
@@ -234,14 +255,21 @@ public sealed class SceneRunner
             {
                 log.Trace("Capture", $"Warmup {scene.WarmupSeconds}s (frames discarded).");
                 await Task.Delay(TimeSpan.FromSeconds(scene.WarmupSeconds), ct).ConfigureAwait(false);
+                warmupElapsedBeforeFrames = true;
             }
             // Warm-up engine (Milestone 4): static render + discard + stabilize. Skipped when the gameplay warm-up
             // already ran (that warmed the caches via real movement, which a static render cannot).
             if (repeat <= 1 && !reRun && !ranGameplayWarmup)
+            {
                 await new WarmupEngine(log).WarmUpAsync(_cfg.Warmup, providers, target, ct).ConfigureAwait(false);
+                if (_cfg.Warmup.Enabled) warmupElapsedBeforeFrames = true;
+            }
 
             log.Info("Capture", $"Starting frame capture ({providers.Frames.Name}) for {scene.CaptureSeconds}s.");
             await using var frameSession = await providers.Frames.StartAsync(target, ct).ConfigureAwait(false);
+            double auxNow = auxClock.Elapsed.TotalSeconds;
+            pwrFrameStartOffsetSec = pwrSession.Latest?.TimeSec ?? auxNow;
+            telFrameStartOffsetSec = telSession.Latest?.TimeSec ?? auxNow;
             if (!string.IsNullOrWhiteSpace(frameSession.Diagnostics))
                 log.Info("Capture", $"{providers.Frames.Name} startup: {frameSession.Diagnostics}");
             await using var osd = BenchmarkOsd.Start(_cfg, osdMeta, frameSession, pwrSession, telSession, log);
@@ -250,9 +278,20 @@ public sealed class SceneRunner
                 () => frameSession.SampleCount, () => telSession.Latest?.GpuLoadPct, () => pwrSession.Latest?.GpuTotalW,
                 () => telSession.SampleCount, realGame ? gamePid : null, healthTimeout, ct, () => measuredGate.IsOpen,
                 realGame ? MeasuredMotionFloorFor(scene) : 0, scene.MeasuredMotionDelaySeconds, providers.Frames.Name);
-            var botResult = await RunSceneBodyAsync(scene, realGame, gamePid, log, ct, reRun, () => frameSession.SampleCount, measuredGate, sharedPad).ConfigureAwait(false);
+            BotRunResult? botResult;
+            try
+            {
+                botResult = await RunSceneBodyAsync(scene, realGame, gamePid, log, ct, reRun, () => frameSession.SampleCount, measuredGate, sharedPad).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (health is not null)
+                {
+                    healthIncident = await health.StopAsync().ConfigureAwait(false);
+                    measuredMotion = health.Motion;
+                }
+            }
             if (botResult is not null) botTraversals.AddRange(botResult.Traversals);
-            if (health is not null) { healthIncident = await health.StopAsync().ConfigureAwait(false); measuredMotion = health.Motion; }
             if (botResult?.Aborted == true) { botAborted = true; botAbortReason = botResult.AbortReason; }
             // NEVER-FAKE GUARD (2026-06-30): a BotDriven scripted-scene bot whose script DEFINES a measured
             // window (has a MarkStart) but reported NONE means its cold-launch nav never reached gameplay —
@@ -300,6 +339,8 @@ public sealed class SceneRunner
         // frames; the game file IS the clean benchmark window so trimming is skipped. JSON is tried first; the
         // CSV (FrametimesCsvDir) is the fallback/alternative for games that emit per-frame CSV instead.
         bool jsonSourced = false;
+        double detectedStartBeforeJson = completion.StartOffsetSec;
+        double detectedEndBeforeJson = completion.FinishOffsetSec;
         Dictionary<string, string>? resultFileSettings = null;   // render settings the game's own result file recorded
         bool wantJson = scene.Kind == SceneKind.BuiltInBenchmark && !string.IsNullOrWhiteSpace(scene.Completion.FrametimesJsonDir);
         bool wantCsv  = scene.Kind == SceneKind.BuiltInBenchmark && !string.IsNullOrWhiteSpace(scene.Completion.FrametimesCsvDir);
@@ -389,9 +430,34 @@ public sealed class SceneRunner
         }
 
         var mFrames = trim ? TrimFrames(frames, finalStart, finalEnd) : frames.ToList();
-        var mPower = trim ? TrimByTime(power, finalStart, finalEnd, p => p.TimeSec) : power.ToList();
+        // Power and telemetry sessions start BEFORE warm-up / frame-session spin-up, whereas frame TimeSec
+        // and completion/bot offsets are relative to frameSession start. Shift auxiliary windows by the
+        // captured start offset of each auxiliary session so warm-up and pre-benchmark menu samples are
+        // strictly excluded from reported power and thermal averages.
+        List<PowerSample> mPower;
+        List<TelemetrySample> mTel;
+        if (trim)
+        {
+            mPower = TrimByTime(power, pwrFrameStartOffsetSec + finalStart, pwrFrameStartOffsetSec + finalEnd, p => p.TimeSec);
+            mTel = TrimByTime(telemetry, telFrameStartOffsetSec + finalStart, telFrameStartOffsetSec + finalEnd, t => t.TimeSec);
+        }
+        else if (jsonSourced && detectedEndBeforeJson > detectedStartBeforeJson)
+        {
+            mPower = TrimByTime(power, pwrFrameStartOffsetSec + detectedStartBeforeJson, pwrFrameStartOffsetSec + detectedEndBeforeJson, p => p.TimeSec);
+            mTel = TrimByTime(telemetry, telFrameStartOffsetSec + detectedStartBeforeJson, telFrameStartOffsetSec + detectedEndBeforeJson, t => t.TimeSec);
+        }
+        else if (warmupElapsedBeforeFrames)
+        {
+            double span = frames.Count > 0 ? Math.Max(frames[^1].TimeSec, scene.CaptureSeconds) : double.PositiveInfinity;
+            mPower = TrimByTime(power, pwrFrameStartOffsetSec, pwrFrameStartOffsetSec + span, p => p.TimeSec);
+            mTel = TrimByTime(telemetry, telFrameStartOffsetSec, telFrameStartOffsetSec + span, t => t.TimeSec);
+        }
+        else
+        {
+            mPower = power.ToList();
+            mTel = telemetry.ToList();
+        }
         var powerMeasurement = CloneMeasurement(providers.Power.Measurement);
-        var mTel = trim ? TrimByTime(telemetry, finalStart, finalEnd, t => t.TimeSec) : telemetry.ToList();
 
         log.Info("Capture", $"Captured {frames.Count} frames; measured {mFrames.Count} ({completion.Mode}, window {finalEnd - finalStart:0.0}s), " +
                             $"{mPower.Count} power, {mTel.Count} telemetry.");
@@ -1014,19 +1080,24 @@ public sealed class SceneRunner
         return band;
     }
 
-    private static List<FrameSample> TrimFrames(IReadOnlyList<FrameSample> frames, double start, double end)
+    internal static List<FrameSample> TrimFrames(IReadOnlyList<FrameSample> frames, double start, double end)
     {
         var win = new List<FrameSample>();
+        if (end < start) return win;
         foreach (var f in frames)
             if (f.TimeSec >= start && f.TimeSec <= end)
                 win.Add(new FrameSample(f.TimeSec - start, f.FrameTimeMs) { DisplayedTimeMs = f.DisplayedTimeMs, GpuBusyMs = f.GpuBusyMs });
-        return win.Count > 0 ? win : frames.ToList();
+        return win;
     }
 
-    private static List<T> TrimByTime<T>(IReadOnlyList<T> samples, double start, double end, Func<T, double> time)
+    internal static List<T> TrimByTime<T>(IReadOnlyList<T> samples, double start, double end, Func<T, double> time)
     {
-        var win = samples.Where(s => time(s) >= start && time(s) <= end).ToList();
-        return win.Count > 0 ? win : samples.ToList();
+        if (end < start) return new List<T>();
+        return samples.Where(s =>
+        {
+            double ts = time(s);
+            return ts >= start && ts <= end;
+        }).ToList();
     }
 
     private static PowerStats BuildPowerStats(IReadOnlyList<PowerSample> p, int frameCount, DataSourceMode source, PowerMeasurementMetadata measurement)

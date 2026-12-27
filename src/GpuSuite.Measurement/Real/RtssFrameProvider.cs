@@ -169,15 +169,21 @@ public sealed class RtssFrameProvider : IFrameCaptureProvider
                 timeBeginPeriod(1); periodSet = true;
 
                 long entryBase = -1;     // cached byte offset of our app's entry once found
+                uint matchedPid = 0;     // dwProcessID of the matched entry (works for both explicit PID and name-only capture)
                 uint lastBufPos = 0;     // last-read ring-buffer write position (per-frame counter)
                 bool primed = false;
 
                 while (!_cts.IsCancellationRequested)
                 {
-                    // (Re)locate the target app entry: its dwProcessID must match; re-scan if it moves/disappears.
-                    if (entryBase < 0 || acc.ReadUInt32((int)entryBase + A_PROCESS_ID) != (uint)(_pid ?? 0))
+                    // (Re)locate the target app entry: its dwProcessID must stay bound to the matched process;
+                    // re-scan if the slot is empty, moved, or reassigned.
+                    bool entryValid = entryBase >= 0 && matchedPid != 0
+                        && acc.ReadUInt32((int)entryBase + A_PROCESS_ID) == matchedPid
+                        && (_pid is null || matchedPid == (uint)_pid.Value);
+                    if (!entryValid)
                     {
                         entryBase = FindEntry(acc, appArrOffset, appEntrySize, appArrSize);
+                        matchedPid = entryBase >= 0 ? acc.ReadUInt32((int)entryBase + A_PROCESS_ID) : 0;
                         primed = false;
                     }
 

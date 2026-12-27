@@ -156,6 +156,8 @@ public sealed class TestOrchestrator
                 continue;
             }
             stateMgr?.SetCurrentGame(game.Id);
+            int gameCellBase = cellIndex;
+            int expectedGameCells = game.Scenes.Count * variants.Count * gameRes.Count;
             _log.Info("Game", $"=== {game.Name} ({game.Id}) === repeats={repeats}, res={string.Join(",", gameRes.Select(r => r.Name))}, " +
                 $"models={string.Join(",", variants.Select(v => v?.Id ?? "default"))}");
 
@@ -180,6 +182,7 @@ public sealed class TestOrchestrator
             // into a PresentMon run. Nothing below this point may launch or create providers for the game.
             if (anyCellPending && TryCreateBackendPrecheckFailure(game, backendReady, backendDetail, out var backendFailure))
             {
+                cellIndex = gameCellBase + expectedGameCells;
                 RecordOutcome(backendFailure);
                 _log.Error("Game", $"=== {game.Id} ABORTED — {backendFailure.Reason}; continuing to the next game. ===");
                 continue;
@@ -208,6 +211,7 @@ public sealed class TestOrchestrator
                         FailureClass = FailureClass.LauncherNotReady,
                         Reason = "just-in-time pre-flight failed — " + reason
                     };
+                    cellIndex = gameCellBase + expectedGameCells;
                     RecordOutcome(fail);
                     _log.Error("Game", $"=== {game.Id} ABORTED — launcher/update/login pre-flight failed; continuing to the next game. ===");
                     continue;
@@ -225,6 +229,7 @@ public sealed class TestOrchestrator
                         FailureClass = FailureClass.HardwarePrecheck,
                         Reason = "hardware validation failed — " + hw.FailureReason
                     };
+                    cellIndex = gameCellBase + expectedGameCells;
                     RecordOutcome(fail);
                     _log.Error("Game", $"=== {game.Id} ABORTED — hardware validation failed ({hw.FailureReason}); continuing to the next game. ===");
                     continue;
@@ -320,6 +325,7 @@ public sealed class TestOrchestrator
             }
             finally
             {
+                cellIndex = Math.Max(cellIndex, gameCellBase + expectedGameCells);
                 gameCts.Cancel();                                           // stop the hang-watchdog
                 try { await hangWatch.ConfigureAwait(false); } catch { }
                 gameCts.Dispose();
@@ -622,8 +628,11 @@ public sealed class TestOrchestrator
                 if (!mres.Ok)
                 {
                     launcher.Cleanup(game, launch);
-                    runs.Add(InvalidPreLaunch(game, scene, variant, res, attempt, gpuName, paths,
-                        "Vision-nav could not set + verify the variant's menu settings (not benchmarked): " + mres.Detail));
+                    if (!isWarmup)
+                    {
+                        runs.Add(InvalidPreLaunch(game, scene, variant, res, idx, gpuName, paths,
+                            "Vision-nav could not set + verify the variant's menu settings (not benchmarked): " + mres.Detail));
+                    }
                     // AUTO-REPEAT, don't break (2026-07-09): a menu-apply verify failure was assumed deterministic
                     // and killed the cell after ONE attempt — but it is usually a FLAKY capture-card OCR read of a
                     // dropdown VALUE (DOOM dlss-fg 1080p read the FG dropdown as '?' once and went 0/1 with no retry,
@@ -631,10 +640,12 @@ public sealed class TestOrchestrator
                     // miss is exactly what the repeat budget absorbs; a genuinely-unsettable knob still exhausts the
                     // budget and records an honest 0/N (never faked). The deterministic pre-launch failures above
                     // (resolution/config-variant apply, no-menuMap) still break — those can't change on retry.
-                    if (attempt <= warmups + repeats)
-                        _log.Warn("Run", $"Run {attempt} INVALID — menu settings not applied/verified for '{variant?.Id ?? "default"}' (likely a transient OCR read); will auto-repeat (budget {autoRepeatBudget}). {mres.Detail}");
+                    if (isWarmup)
+                        _log.Warn("Run", $"Warmup pass {attempt}/{warmups} menu settings not applied/verified for '{variant?.Id ?? "default"}' — discarded; continuing. {mres.Detail}");
+                    else if (attempt <= warmups + repeats)
+                        _log.Warn("Run", $"Run {idx} INVALID — menu settings not applied/verified for '{variant?.Id ?? "default"}' (likely a transient OCR read); will auto-repeat (budget {autoRepeatBudget}). {mres.Detail}");
                     else
-                        _log.Warn("Run", $"Run {attempt} INVALID — menu settings not applied/verified for '{variant?.Id ?? "default"}'; not benchmarked. {mres.Detail}");
+                        _log.Warn("Run", $"Run {idx} INVALID — menu settings not applied/verified for '{variant?.Id ?? "default"}'; not benchmarked. {mres.Detail}");
                     continue;
                 }
                 _log.Info("Run", $"Menu settings set + verified in-game by vision-nav: {mres.Detail}");
@@ -702,6 +713,7 @@ public sealed class TestOrchestrator
 
             if (isWarmup)
             {
+                ThrowIfExternalSessionBlocked(run);
                 _log.Info("Run", $"Warmup pass {attempt}/{warmups} (avg {run.Frames.AvgFps:0.0} fps) — DISCARDED so the measured repeats are steady-state (not aggregated, not counted).");
                 continue;   // thermal/cache warmup carries into the next (measured) cold launch
             }
@@ -814,6 +826,7 @@ public sealed class TestOrchestrator
                 }
                 if (isWarmup)
                 {
+                    ThrowIfExternalSessionBlocked(run);
                     _log.Info("Run", $"Warmup pass {attempt}/{warmups} (avg {run.Frames.AvgFps:0.0} fps) — DISCARDED so the measured re-runs are warm (not aggregated, not counted).");
                     continue;   // single-launch: game stays alive; the warm cache carries into the re-run repeats
                 }

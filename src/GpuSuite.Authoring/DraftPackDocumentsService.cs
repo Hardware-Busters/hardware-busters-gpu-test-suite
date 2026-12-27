@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -90,20 +91,45 @@ public sealed partial class DraftPackService
         return SaveNewBot(project, Path.Combine(root, "bots", newId + ".json"), raw);
     }
 
-    public DraftBotDocument SaveBot(DraftPackProject project, DraftBotDocument document, string? previousId = null)
+    public DraftBotDocument SaveBot(DraftPackProject project, DraftBotDocument document, string? previousId = null, IEnumerable<DraftProfileDocument>? inMemoryProfiles = null)
     {
         string root = RequireDraft(project);
         EnsureDocumentUnderRoot(root, document.FilePath, "bots");
         string rawPreviousId = previousId ?? document.Raw["id"]?.GetValue<string>() ?? document.Bot.Id;
         EnsureContentId(document.Bot.Id);
         string target = Path.Combine(root, "bots", document.Bot.Id + ".json");
-        if (!Path.GetFullPath(target).Equals(Path.GetFullPath(document.FilePath), StringComparison.OrdinalIgnoreCase)) EnsureFileAvailable(target, document.FilePath);
+        bool fileRenamed = !Path.GetFullPath(target).Equals(Path.GetFullPath(document.FilePath), StringComparison.OrdinalIgnoreCase);
+        if (fileRenamed) EnsureFileAvailable(target, document.FilePath);
         document.Bot.Actions = document.Timeline.Select(x => x.Action).ToList();
         MergeTypedIntoRaw(document.Raw, JsonObjectFrom(document.Bot), "actions", "graph");
         document.Raw["actions"] = new JsonArray(document.Timeline.Select(action => MergeAction(action)).ToArray());
         MergeGraph(document);
-        WriteDocument(document.FilePath, target, document.Raw.ToJsonString(Json.Options));
-        if (!rawPreviousId.Equals(document.Bot.Id, StringComparison.OrdinalIgnoreCase)) RewriteBotReferences(project, rawPreviousId, document.Bot.Id);
+        string botJson = document.Raw.ToJsonString(Json.Options);
+
+        bool idChanged = !rawPreviousId.Equals(document.Bot.Id, StringComparison.OrdinalIgnoreCase);
+        if (!fileRenamed && !idChanged)
+        {
+            WriteDocument(document.FilePath, target, botJson);
+            return LoadBot(root, target);
+        }
+
+        // Bot renames alter both the bot file and referencing profiles; commit them atomically in one
+        // rollback-capable transaction (mirroring SaveRoute/SaveTemplate) so a mid-rename failure never
+        // leaves orphaned bot references on disk.
+        var writes = new List<AuthoringWrite> { new(target, Encoding.UTF8.GetBytes(botJson)) };
+        var inMemory = (inMemoryProfiles ?? []).ToArray();
+        if (idChanged)
+        {
+            foreach (var profileDoc in GetProfiles(project))
+            {
+                if (!RewriteBotReferencesOnProfile(profileDoc.Profile, rawPreviousId, document.Bot.Id)) continue;
+                writes.Add(new(profileDoc.FilePath, Encoding.UTF8.GetBytes(CaptureProfileState(profileDoc))));
+            }
+        }
+        CommitRenameTransaction(document.FilePath, target, writes);
+        if (idChanged)
+            foreach (var profileDoc in inMemory)
+                RewriteBotReferencesOnProfile(profileDoc.Profile, rawPreviousId, document.Bot.Id);
         return LoadBot(root, target);
     }
 
@@ -427,21 +453,18 @@ public sealed partial class DraftPackService
         }
         return result;
     }
-    private void RewriteBotReferences(DraftPackProject project, string oldId, string newId)
+    private static bool RewriteBotReferencesOnProfile(GameProfile profile, string oldId, string newId)
     {
-        foreach (var document in GetProfiles(project))
+        bool changed = false;
+        if (Matches(profile.SettingsBotScript, oldId)) { profile.SettingsBotScript = newId; changed = true; }
+        foreach (var scene in profile.Scenes)
         {
-            bool changed = false;
-            if (Matches(document.Profile.SettingsBotScript, oldId)) { document.Profile.SettingsBotScript = newId; changed = true; }
-            foreach (var scene in document.Profile.Scenes)
-            {
-                if (Matches(scene.BotScript, oldId)) { scene.BotScript = newId; changed = true; }
-                if (Matches(scene.StartBotScript, oldId)) { scene.StartBotScript = newId; changed = true; }
-                if (Matches(scene.ReRunBotScript, oldId)) { scene.ReRunBotScript = newId; changed = true; }
-                if (Matches(scene.Warmup?.Script, oldId)) { scene.Warmup!.Script = newId; changed = true; }
-            }
-            if (changed) SaveProfile(project, document);
+            if (Matches(scene.BotScript, oldId)) { scene.BotScript = newId; changed = true; }
+            if (Matches(scene.StartBotScript, oldId)) { scene.StartBotScript = newId; changed = true; }
+            if (Matches(scene.ReRunBotScript, oldId)) { scene.ReRunBotScript = newId; changed = true; }
+            if (Matches(scene.Warmup?.Script, oldId)) { scene.Warmup!.Script = newId; changed = true; }
         }
+        return changed;
     }
     private static bool Matches(string? value, string id) => value?.Equals(id, StringComparison.OrdinalIgnoreCase) == true;
     private static string SavedBotId(DraftBotDocument document)

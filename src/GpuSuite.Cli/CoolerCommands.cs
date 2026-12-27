@@ -84,7 +84,7 @@ internal static partial class Program
                 ? $"  Clock lock     : LOCKED at {lc} MHz (boost hysteresis removed)"
                 : $"  Clock lock     : FAILED ({lc} MHz) — needs Administrator + NVIDIA. {load.ClockLockDetail}");
 
-        Func<double?> readWatts = () => powerSession.Latest?.GpuTotalW ?? telSession.Latest?.GpuBoardPowerW;
+        var readWatts = PowerController.CreateFreshPowerReader(powerSession);
         var controller = new PowerController(load, readWatts);
 
         void PrintTick(PowerTick t)
@@ -128,7 +128,7 @@ internal static partial class Program
             load.Stop();
             load.Dispose();
         }
-        return rc;
+        return cts.IsCancellationRequested ? 1 : rc;
     }
 
     /// <summary>
@@ -197,7 +197,10 @@ internal static partial class Program
         Console.WriteLine($"\n  GPU under test : {factory.DetectedGpuName}");
         Console.WriteLine($"  Power source   : {power.Name} (live={power.IsLive})");
         if (!power.IsLive)
-            Console.WriteLine("  ! Power is SYNTHETIC — the heat-load targeting is only meaningful with a LIVE source (Powenetics/LHM).");
+        {
+            Console.Error.WriteLine("  → cooler sweep refused: no live GPU power source is available (Powenetics or LHM board power). Cooler heat-load targeting cannot use synthetic data.");
+            return 1;
+        }
 
         using var cts = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
@@ -213,6 +216,8 @@ internal static partial class Program
             Console.Error.WriteLine($"\nFailed to create the GPU load (no D3D12 device?): {ex.Message}");
             return 1;
         }
+        using (load)
+        {
         Console.WriteLine($"  Load device    : {load.GpuName}");
 
         GpuFanController? fan = null;
@@ -239,12 +244,6 @@ internal static partial class Program
         }
         else Console.WriteLine("  Fan control    : MANUAL (operator holds each calibrated fan speed).");
 
-        load.Start();
-        if (lockClock is int lc)
-            Console.WriteLine(load.ClockLocked
-                ? $"  Clock lock     : LOCKED at {lc} MHz"
-                : $"  Clock lock     : FAILED ({lc} MHz) — needs Administrator + NVIDIA. {load.ClockLockDetail}");
-
         var opt = new CoolerSweepOptions
         {
             FromW = fromW,
@@ -264,7 +263,7 @@ internal static partial class Program
             $"\nSweep: {opt.FromW:0}→{opt.ToW:0} W step {opt.StepW:0}, ref {opt.ReferencePowerW:0} W, " +
             $"{levels.Count} noise level(s), soak {opt.MinSoak.TotalSeconds:0}-{opt.MaxSoak.TotalSeconds:0}s/step. Ctrl+C to stop.\n");
 
-        Func<double?> readWatts = () => powerSession.Latest?.GpuTotalW ?? telSession.Latest?.GpuBoardPowerW;
+        var readWatts = PowerController.CreateFreshPowerReader(powerSession);
         var runner = new CoolerTestRunner(load, readWatts, () => telSession.Latest, fan, Console.WriteLine);
 
         // throttled live readout (~ every 8 s) so a long soak shows progress without spamming
@@ -283,12 +282,16 @@ internal static partial class Program
         CoolerSweepResult result;
         try
         {
+            load.Start();
+            if (lockClock is int lc)
+                Console.WriteLine(load.ClockLocked
+                    ? $"  Clock lock     : LOCKED at {lc} MHz"
+                    : $"  Clock lock     : FAILED ({lc} MHz) — needs Administrator + NVIDIA. {load.ClockLockDetail}");
             result = await runner.RunAsync(opt, OnTick, cts.Token);
         }
         finally
         {
             load.Stop();
-            load.Dispose();
             fan?.Dispose();
         }
 
@@ -311,8 +314,13 @@ internal static partial class Program
         Console.WriteLine($"\nSaved cooler result → {outPath}");
         Console.WriteLine($"Saved cooler report → {htmlPath}");
         if (a.Has("--open")) TryOpen(htmlPath);
-        if (cts.IsCancellationRequested) Console.WriteLine("(cancelled — result holds the steps completed before stop.)");
+        if (cts.IsCancellationRequested)
+        {
+            Console.WriteLine("(cancelled — result holds the steps completed before stop.)");
+            return 1;
+        }
         return 0;
+        }
     }
 
     /// <summary>Render a saved CoolerSweepResult JSON to a self-contained HTML cooler report (offline).</summary>

@@ -49,6 +49,8 @@ public sealed class SettingsVisionModelTests
         Assert.Contains("IsComputeCluster", xaml);
         Assert.Contains("Config.ClusterVisionEndpoint", xaml);
         Assert.Contains("Config.ClusterVisionModel", xaml);
+        Assert.Contains("ClusterKeyBox", xaml);
+        Assert.Contains("RemoveClusterKeyCommand", xaml);
     }
 
     private static string RepoRoot()

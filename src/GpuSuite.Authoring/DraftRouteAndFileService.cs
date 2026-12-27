@@ -212,8 +212,11 @@ public sealed partial class DraftPackService
                 EnsureNoReparseInExistingAncestors(item.Destination);
                 _fileOperations.Move(item.Temporary, item.Destination, overwrite: true);
             }
-            EnsureNoReparseInExistingAncestors(oldPath);
-            _fileOperations.Delete(oldPath);
+            if (!Path.GetFullPath(oldPath).Equals(Path.GetFullPath(newPath), StringComparison.OrdinalIgnoreCase))
+            {
+                EnsureNoReparseInExistingAncestors(oldPath);
+                _fileOperations.Delete(oldPath);
+            }
         }
         catch (Exception original)
         {

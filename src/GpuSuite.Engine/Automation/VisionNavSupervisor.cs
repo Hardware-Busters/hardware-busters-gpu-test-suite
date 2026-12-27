@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using GpuSuite.Core.Config;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 using GpuSuite.Core.Remote;
 using GpuSuite.Core.Security;
 using GpuSuite.Engine.Vision;
@@ -31,9 +32,12 @@ namespace GpuSuite.Engine.Automation;
 /// </summary>
 public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(120) };
+    private static readonly TimeSpan DefaultRequestTimeout = TimeSpan.FromSeconds(120);
+    // Timeout.InfiniteTimeSpan on shared HttpClients so per-call CancellationTokenSource deadlines (RequestTimeout
+    // or UnloadAsync's bound) govern every call without prematurely cancelling RequestTimeout > 120s.
+    private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private static readonly HttpClient ClusterHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
-    { Timeout = Http.Timeout };
+    { Timeout = Timeout.InfiniteTimeSpan };
 
     private readonly string _endpoint;
     private readonly string _model;
@@ -47,7 +51,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     private readonly bool _useClusterRequest;
 
     /// <summary>Longest wait for one decision before the step is retried. Tests shorten it.</summary>
-    internal TimeSpan RequestTimeout { get; init; } = Http.Timeout;
+    internal TimeSpan RequestTimeout { get; init; } = DefaultRequestTimeout;
 
     public VisionNavSupervisor(VisionBackend backend, CaptureCardGrabber grabber, int scaleWidth, RunLogger log)
         : this(backend.Endpoint, backend.Model, grabber, scaleWidth, backend.Gpu, log, backend.Provider, backend.ApiKey, backend.Effort)
@@ -270,14 +274,11 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
     {
         try
         {
-            var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=memory.total --format=csv,noheader,nounits")
-            { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-            using var p = Process.Start(psi);
-            if (p is null) return 0;
-            string outp = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(5000)) { try { p.Kill(); } catch { } return 0; }
+            var psi = new ProcessStartInfo("nvidia-smi", "--query-gpu=memory.total --format=csv,noheader,nounits");
+            var res = BoundedProcess.Run(psi, TimeSpan.FromSeconds(5));
+            if (!res.Started || res.TimedOut) return 0;
             int bestMb = 0;
-            foreach (var line in outp.Split('\n'))
+            foreach (var line in res.StandardOutput.Split('\n'))
                 if (int.TryParse(line.Trim(), out var mb)) bestMb = Math.Max(bestMb, mb);
             return bestMb > 0 ? (int)Math.Round(bestMb / 1024.0) : 0;
         }
@@ -306,7 +307,8 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            _log.Trace("Bot", _useClusterRequest ? "VisionNav: cluster request or capture failed." : $"VisionNav error: {ex.Message}");
+            string msg = RedactKey(ex.Message);
+            _log.Trace("Bot", _useClusterRequest ? "VisionNav: cluster request or capture failed." : $"VisionNav error: {msg}");
             return null;
         }
         finally { try { if (File.Exists(png)) File.Delete(png); } catch { } }
@@ -345,9 +347,11 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         }
         try
         {
+            using var unloadCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            unloadCts.CancelAfter(TimeSpan.FromSeconds(30));
             var body = JsonSerializer.Serialize(new { model = _model, prompt = "", keep_alive = 0, stream = false });
             using var content = new StringContent(body, Encoding.UTF8, "application/json");
-            using var resp = await Http.PostAsync($"{_endpoint}/api/generate", content, ct).ConfigureAwait(false);
+            using var resp = await Http.PostAsync($"{_endpoint}/api/generate", content, unloadCts.Token).ConfigureAwait(false);
             _log.Info("Bot", $"VisionNav: requested unload of '{_model}' off the GPU (keep_alive=0) — benchmark window owns the GPU now.");
 
             // LOCAL GPU only: the unload EVICTS ~6GB of model VRAM while the 4K game holds most of the card — the
@@ -355,15 +359,17 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             // handoff pressed A 2ms after this request → 'Continue Journey' eaten on 4/5 runs; on GX10 vision the
             // unload is remote and this never happens). Block until Ollama reports the model gone, + a short settle
             // for the driver to finish paging the game's buffers back in, THEN hand off to the measured route.
-            if (_endpoint.Contains("localhost", StringComparison.OrdinalIgnoreCase) || _endpoint.Contains("127.0.0.1"))
+            if (IsLoopbackEndpoint(_endpoint))
             {
                 var deadline = DateTime.UtcNow.AddSeconds(20);
                 while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
                 {
                     try
                     {
-                        using var ps = await Http.GetAsync($"{_endpoint}/api/ps", ct).ConfigureAwait(false);
-                        using var doc = JsonDocument.Parse(await ps.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                        using var psCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        psCts.CancelAfter(TimeSpan.FromSeconds(5));
+                        using var ps = await Http.GetAsync($"{_endpoint}/api/ps", psCts.Token).ConfigureAwait(false);
+                        using var doc = JsonDocument.Parse(await ps.Content.ReadAsStringAsync(psCts.Token).ConfigureAwait(false));
                         bool stillLoaded = doc.RootElement.TryGetProperty("models", out var models)
                             && models.ValueKind == JsonValueKind.Array && models.GetArrayLength() > 0;
                         if (!stillLoaded) break;
@@ -376,8 +382,11 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             }
         }
         catch (OperationCanceledException) { /* shutting down — leave it to Ollama's idle timeout */ }
-        catch (Exception ex) { _log.Trace("Bot", $"VisionNav unload error: {ex.Message}"); }
+        catch (Exception ex) { _log.Trace("Bot", $"VisionNav unload error: {RedactKey(ex.Message)}"); }
     }
+
+    internal static bool IsLoopbackEndpoint(string? endpoint)
+        => Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && uri.IsLoopback;
 
     /// <summary>Ask the model for one decision. A reply slower than <see cref="RequestTimeout"/> is logged and
     /// returned as null, so the caller retries within its navigation budget. Only the caller's own cancellation throws.</summary>
@@ -388,9 +397,16 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         try
         {
             var reply = SendDecisionRequestAsync(prompt, imageB64, timeout.Token);
+            TimeSpan pingInterval = TimeSpan.FromMilliseconds(Math.Max(50, RequestTimeout.TotalMilliseconds / 8.0));
             // Waiting for the model is progress. Without a ping the shorter hang watchdog would skip the game first.
-            while (await Task.WhenAny(reply, Task.Delay(RequestTimeout / 8)).ConfigureAwait(false) != reply)
+            while (!reply.IsCompleted)
+            {
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                var tick = Task.Delay(pingInterval, delayCts.Token);
+                var finished = await Task.WhenAny(reply, tick).ConfigureAwait(false);
+                if (finished == reply) { delayCts.Cancel(); break; }
                 GpuSuite.Core.RunHeartbeat.Ping();
+            }
             return await reply.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -399,6 +415,72 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             return null;
         }
     }
+
+    internal static Dictionary<string, object> BuildAnthropicRequestBody(string model, string prompt, string imageB64, string effort)
+    {
+        string normalizedEffort = NormalizeEffort(effort);
+        int thinkingBudget = ThinkingBudget(normalizedEffort);
+        var body = new Dictionary<string, object>
+        {
+            ["model"] = model,
+            // Anthropic requires max_tokens > thinking.budget_tokens whenever extended thinking is enabled.
+            ["max_tokens"] = thinkingBudget > 0 ? thinkingBudget + 64 : 32,
+            ["messages"] = new[]
+            {
+                new { role = "user", content = new object[]
+                {
+                    new { type = "image", source = new { type = "base64", media_type = "image/png", data = imageB64 } },
+                    new { type = "text", text = prompt }
+                }}
+            }
+        };
+        if (thinkingBudget == 0) body["temperature"] = 0.1;
+        else body["thinking"] = new { type = "enabled", budget_tokens = thinkingBudget };
+        return body;
+    }
+
+    internal static string? ExtractDecisionText(VisionApiProvider provider, string responseJson)
+    {
+        using var doc = JsonDocument.Parse(responseJson);
+        var root = doc.RootElement;
+        if (provider == VisionApiProvider.OpenAi)
+        {
+            if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                return null;
+            var first = choices[0];
+            if (!first.TryGetProperty("message", out var msg) || !msg.TryGetProperty("content", out var content))
+                return null;
+            if (content.ValueKind == JsonValueKind.String) return content.GetString();
+            if (content.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var part in content.EnumerateArray())
+                    if (part.ValueKind == JsonValueKind.Object && part.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                        return t.GetString();
+            }
+            return null;
+        }
+        if (provider == VisionApiProvider.Anthropic)
+        {
+            if (!root.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
+                return null;
+            foreach (var block in content.EnumerateArray())
+            {
+                if (block.ValueKind != JsonValueKind.Object) continue;
+                if (block.TryGetProperty("type", out var typeEl) && typeEl.ValueKind == JsonValueKind.String
+                    && !string.Equals(typeEl.GetString(), "text", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (block.TryGetProperty("text", out var textEl) && textEl.ValueKind == JsonValueKind.String)
+                    return textEl.GetString();
+            }
+            return null;
+        }
+        return root.TryGetProperty("response", out var response) && response.ValueKind == JsonValueKind.String
+            ? response.GetString()
+            : null;
+    }
+
+    private string RedactKey(string value)
+        => !string.IsNullOrEmpty(_apiKey) ? value.Replace(_apiKey, "[redacted]", StringComparison.Ordinal) : value;
 
     private async Task<string?> SendDecisionRequestAsync(string prompt, string imageB64, CancellationToken ct)
     {
@@ -439,22 +521,7 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
         {
             req.Headers.Add("x-api-key", _apiKey);
             req.Headers.Add("anthropic-version", "2023-06-01");
-            var body = new Dictionary<string, object>
-            {
-                ["model"] = _model,
-                ["max_tokens"] = 32,
-                ["messages"] = new[]
-                {
-                    new { role = "user", content = new object[]
-                    {
-                        new { type = "image", source = new { type = "base64", media_type = "image/png", data = imageB64 } },
-                        new { type = "text", text = prompt }
-                    }}
-                }
-            };
-            if (_effort == "none") body["temperature"] = 0.1;
-            else body["thinking"] = new { type = "enabled", budget_tokens = ThinkingBudget(_effort) };
-            req.Content = JsonContent(body);
+            req.Content = JsonContent(BuildAnthropicRequestBody(_model, prompt, imageB64, _effort));
         }
         else
         {
@@ -469,18 +536,10 @@ public sealed class VisionNavSupervisor : INavSupervisor, IVisionNavigator
             _log.Trace("Bot", $"VisionNav {(_useClusterRequest ? "Cluster" : _provider.ToString())} HTTP {(int)resp.StatusCode}.");
             return null;
         }
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-        var root = doc.RootElement;
-        var decision = _provider switch
-        {
-            VisionApiProvider.OpenAi => root.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString(),
-            VisionApiProvider.Anthropic => root.GetProperty("content")[0].GetProperty("text").GetString(),
-            _ => root.TryGetProperty("response", out var response) ? response.GetString() : null
-        };
-        // Decision text also reaches the run log and CLI, so discard any credential echoed by the relay.
-        return _useClusterRequest && !string.IsNullOrEmpty(_apiKey)
-            ? decision?.Replace(_apiKey, "[redacted]", StringComparison.Ordinal)
-            : decision;
+        string payload = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        var decision = ExtractDecisionText(_provider, payload);
+        // Decision text also reaches the run log and CLI, so discard any credential echoed by any provider.
+        return decision is null ? null : RedactKey(decision);
     }
 
     private static StringContent JsonContent(object value) => new(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");

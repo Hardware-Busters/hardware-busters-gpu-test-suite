@@ -82,7 +82,8 @@ public partial class SettingsViewModel : ObservableObject
     public bool IsComputeCluster { get => ComputeIs("cluster"); set { if (value) SetCompute("cluster"); } }
     public bool HasOpenAiKey => !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("openai", "OPENAI_API_KEY"));
     public bool HasAnthropicKey => !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("anthropic", "ANTHROPIC_API_KEY"));
-    public string CloudKeyStatus => $"OpenAI: {KeyStatus("openai", "OPENAI_API_KEY")}  ·  Anthropic: {KeyStatus("anthropic", "ANTHROPIC_API_KEY")}. Keys are never saved in this workspace.";
+    public bool HasClusterKey => !string.IsNullOrWhiteSpace(ApiKeyStore.ReadOrEnvironment("cluster", "CLUSTER_VISION_API_KEY"));
+    public string CloudKeyStatus => $"OpenAI: {KeyStatus("openai", "OPENAI_API_KEY")}  ·  Anthropic: {KeyStatus("anthropic", "ANTHROPIC_API_KEY")}  ·  Cluster: {KeyStatus("cluster", "CLUSTER_VISION_API_KEY")}. Keys are never saved in this workspace.";
 
     public SettingsViewModel(Workspace ws, Gx10ProbeService gx10)
     {
@@ -176,6 +177,7 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsComputeCluster));
         OnPropertyChanged(nameof(HasOpenAiKey));
         OnPropertyChanged(nameof(HasAnthropicKey));
+        OnPropertyChanged(nameof(HasClusterKey));
         OnPropertyChanged(nameof(CloudKeyStatus));
         SaveStatus = "";
         _ = CheckGx10Async();   // re-probe against the (possibly new) endpoint
@@ -213,6 +215,9 @@ public partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void RemoveAnthropicKey() => RemoveApiKey("anthropic");
 
+    [RelayCommand]
+    private void RemoveClusterKey() => RemoveApiKey("cluster");
+
     private void RemoveApiKey(string provider)
     {
         bool removed = ApiKeyStore.Delete(provider);
@@ -230,6 +235,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasOpenAiKey));
         OnPropertyChanged(nameof(HasAnthropicKey));
+        OnPropertyChanged(nameof(HasClusterKey));
         OnPropertyChanged(nameof(CloudKeyStatus));
     }
 

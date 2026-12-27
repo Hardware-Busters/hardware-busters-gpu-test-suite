@@ -3,6 +3,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
+using Windows.Graphics.Imaging;
+using Windows.Media.Ocr;
+using Windows.Storage;
 
 namespace GpuSuite.Engine.Vision;
 
@@ -238,9 +242,11 @@ public sealed class OcrFrame
 /// </summary>
 public sealed class ScreenReader
 {
+    private static readonly Regex ControlCharsRx = new(@"[\x00-\x1F]", RegexOptions.Compiled);
     private readonly CaptureCardGrabber _grabber;
     private readonly RunLogger _log;
     private readonly string _ocrScript;
+    private readonly bool _explicitScript;
 
     /// <summary>The underlying capture-card grabber — also the smart-bot Tier-0 MOTION sensor
     /// (<see cref="CaptureCardGrabber.SampleMotionAsync"/>), so a caller with the vision eye gets motion for free.</summary>
@@ -250,10 +256,24 @@ public sealed class ScreenReader
     {
         _grabber = grabber;
         _log = log;
+        _explicitScript = !string.IsNullOrWhiteSpace(ocrScriptPath);
         _ocrScript = ResolveOcrScript(ocrScriptPath);
     }
 
     public bool OcrScriptResolved => File.Exists(_ocrScript);
+
+    /// <summary>True when either the in-process WinRT OCR engine or the fallback ocr.ps1 script is available.</summary>
+    public bool OcrAvailable => (!_explicitScript && NativeOcrAvailable) || OcrScriptResolved;
+
+    private static bool NativeOcrAvailable
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            try { return OcrEngine.TryCreateFromUserProfileLanguages() is not null; }
+            catch { return false; }
+        }
+    }
 
     private static string ResolveOcrScript(string? configured)
     {
@@ -310,7 +330,7 @@ public sealed class ScreenReader
     public async Task<OcrFrame?> OcrImageAsync(string pngPath, CancellationToken ct = default)
     {
         if (!File.Exists(pngPath)) { _log.Warn("Vision", $"OCR image not found: {pngPath}"); return null; }
-        if (!OcrScriptResolved) { _log.Warn("Vision", $"ocr.ps1 not found at '{_ocrScript}'."); return null; }
+        if (!OcrAvailable) { _log.Warn("Vision", $"Windows OCR is unavailable and ocr.ps1 was not found at '{_ocrScript}'."); return null; }
 
         // #205 sub-native OCR normalization: recognize small frames at 2160 rows, then map the returned
         // geometry BACK to the original frame so OcrFrame coordinates remain capture-frame coordinates for
@@ -371,38 +391,102 @@ public sealed class ScreenReader
 
     private async Task<OcrFrame?> OcrImageCoreAsync(string pngPath, int origW, int origH, bool upscaled, CancellationToken ct)
     {
+        OcrFrame? frame = null;
+        if (!_explicitScript && OperatingSystem.IsWindows())
+            frame = await TryOcrNativeAsync(pngPath, ct).ConfigureAwait(false);
+
+        if (frame is null && OcrScriptResolved)
+            frame = await OcrViaPowerShellAsync(pngPath, ct).ConfigureAwait(false);
+
+        if (frame is not null && upscaled && frame.Width > 0 && frame.Height > 0 && (frame.Width != origW || frame.Height != origH))
+        {
+            // Map the upscaled-space geometry back to the original capture frame (per-axis, exact).
+            double fx = (double)origW / frame.Width, fy = (double)origH / frame.Height;
+            foreach (var l in frame.Lines)
+            {
+                l.X = (int)Math.Round(l.X * fx); l.W = (int)Math.Round(l.W * fx); l.Cx = (int)Math.Round(l.Cx * fx);
+                l.Y = (int)Math.Round(l.Y * fy); l.H = (int)Math.Round(l.H * fy); l.Cy = (int)Math.Round(l.Cy * fy);
+            }
+            _log.Info("Vision", $"OCR read {origW}x{origH} frame via {frame.Width}x{frame.Height} upscale ({frame.Lines.Count} line(s)) — sub-native OCR normalization.");
+            frame.Width = origW; frame.Height = origH;
+        }
+        return frame;
+    }
+
+    /// <summary>Fast in-process WinRT Windows.Media.Ocr recognition (avoids spawning powershell.exe per frame).
+    /// Returns null on non-fatal unavailability so the legacy ocr.ps1 script remains a safe fallback.</summary>
+    private async Task<OcrFrame?> TryOcrNativeAsync(string pngPath, CancellationToken ct)
+    {
+        try
+        {
+            var engine = OcrEngine.TryCreateFromUserProfileLanguages();
+            if (engine is null) return null;
+
+            var file = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(pngPath)).AsTask(ct).ConfigureAwait(false);
+            using var stream = await file.OpenAsync(FileAccessMode.Read).AsTask(ct).ConfigureAwait(false);
+            var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct).ConfigureAwait(false);
+            using var bmp = await decoder.GetSoftwareBitmapAsync().AsTask(ct).ConfigureAwait(false);
+            var res = await engine.RecognizeAsync(bmp).AsTask(ct).ConfigureAwait(false);
+
+            var frame = new OcrFrame { Width = (int)decoder.PixelWidth, Height = (int)decoder.PixelHeight };
+            foreach (var line in res.Lines)
+            {
+                if (line.Words.Count == 0) continue;
+                double minX = double.MaxValue, minY = double.MaxValue, maxR = 0, maxB = 0;
+                foreach (var w in line.Words)
+                {
+                    var r = w.BoundingRect;
+                    if (r.X < minX) minX = r.X;
+                    if (r.Y < minY) minY = r.Y;
+                    if (r.X + r.Width > maxR) maxR = r.X + r.Width;
+                    if (r.Y + r.Height > maxB) maxB = r.Y + r.Height;
+                }
+                frame.Lines.Add(new OcrLine
+                {
+                    Text = ControlCharsRx.Replace(line.Text ?? "", ""),
+                    X = (int)minX,
+                    Y = (int)minY,
+                    W = (int)(maxR - minX),
+                    H = (int)(maxB - minY),
+                    Cx = (int)(minX + (maxR - minX) / 2.0),
+                    Cy = (int)(minY + (maxB - minY) / 2.0)
+                });
+            }
+            return frame;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _log.Trace("Vision", $"In-process WinRT OCR failed ({ex.Message}); falling back to ocr.ps1.");
+            return null;
+        }
+    }
+
+    private async Task<OcrFrame?> OcrViaPowerShellAsync(string pngPath, CancellationToken ct)
+    {
         // Windows OCR (Windows.Media.Ocr) projects only under Windows PowerShell 5.1, so shell the script
         // there via an encoded command (avoids execution-policy / param-binding friction — and we never
         // pass -ExecutionPolicy Bypass).
         string script = await File.ReadAllTextAsync(_ocrScript, ct).ConfigureAwait(false);
         string b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        var psi = new ProcessStartInfo("powershell.exe")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+        var psi = new ProcessStartInfo("powershell.exe");
         psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
         psi.ArgumentList.Add("-EncodedCommand");
         psi.ArgumentList.Add(b64);
         psi.Environment["OCR_IMG"] = Path.GetFullPath(pngPath);
 
-        using var p = new Process { StartInfo = psi };
-        try { if (!p.Start()) { _log.Warn("Vision", "failed to start powershell.exe for OCR"); return null; } }
+        BoundedProcessResult res;
+        try { res = await BoundedProcess.RunAsync(psi, TimeSpan.FromSeconds(40), ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex) { _log.Warn("Vision", "OCR launch error: " + ex.Message); return null; }
 
-        // Read both streams to completion CONCURRENTLY, then await exit. ReadToEndAsync avoids the
-        // BeginOutputReadLine/WaitForExitAsync flush race that silently dropped the (single, ~11 KB) JSON
-        // line when OCR finished faster than the async handler drained; reading both at once never deadlocks.
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(40));
-        var outTask = p.StandardOutput.ReadToEndAsync(cts.Token);
-        var errTask = p.StandardError.ReadToEndAsync(cts.Token);
-        try { await p.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) { try { p.Kill(true); } catch { } _log.Warn("Vision", "OCR timed out."); return null; }
-        string stdout = await outTask.ConfigureAwait(false);
-        string stderr = await errTask.ConfigureAwait(false);
+        if (!res.Started) { _log.Warn("Vision", "failed to start powershell.exe for OCR"); return null; }
+        if (res.TimedOut) { _log.Warn("Vision", "OCR timed out."); return null; }
+        string stdout = res.StandardOutput;
+        string stderr = res.StandardError;
 
         // ocr.ps1 emits exactly one compact JSON object on stdout. Carve it out from the first '{' to the
         // last '}' — robust to a leading BOM, the progress banner, or trailing newlines that broke a
@@ -415,18 +499,6 @@ public sealed class ScreenReader
         {
             try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "vision_ocr_last.txt"), stdout); } catch { }
             _log.Warn("Vision", $"OCR produced no usable result (stdout {stdout.Length} chars, dumped to %TEMP%\\vision_ocr_last.txt). stderr: {stderr.Trim()}");
-        }
-        else if (upscaled && frame.Width > 0 && frame.Height > 0 && (frame.Width != origW || frame.Height != origH))
-        {
-            // Map the upscaled-space geometry back to the original capture frame (per-axis, exact).
-            double fx = (double)origW / frame.Width, fy = (double)origH / frame.Height;
-            foreach (var l in frame.Lines)
-            {
-                l.X = (int)Math.Round(l.X * fx); l.W = (int)Math.Round(l.W * fx); l.Cx = (int)Math.Round(l.Cx * fx);
-                l.Y = (int)Math.Round(l.Y * fy); l.H = (int)Math.Round(l.H * fy); l.Cy = (int)Math.Round(l.Cy * fy);
-            }
-            _log.Info("Vision", $"OCR read {origW}x{origH} frame via {frame.Width}x{frame.Height} upscale ({frame.Lines.Count} line(s)) — sub-native OCR normalization.");
-            frame.Width = origW; frame.Height = origH;
         }
         return frame;
     }

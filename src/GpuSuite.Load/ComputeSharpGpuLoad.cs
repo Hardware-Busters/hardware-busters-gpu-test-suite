@@ -133,8 +133,12 @@ public sealed class ComputeSharpGpuLoad : IGpuLoad
     private readonly int _memReads;
     private readonly int _batch;
 
+    private readonly object _stateLock = new();
     private Thread? _worker;
     private volatile bool _running;
+    private bool _disposed;
+    private bool _buffersDisposed;
+    private bool _disposeBuffersOnWorkerExit;
     private bool _clockLocked;
     private double _intensity;
 
@@ -145,6 +149,7 @@ public sealed class ComputeSharpGpuLoad : IGpuLoad
     public bool ClockLocked => _clockLocked;
     public int? LockedClockMhz => _clockLocked ? _lockClockMhz : null;
     public string ClockLockDetail { get; private set; } = "";
+    public string? LastError { get; private set; }
 
     /// <summary>Human-readable description of the active load configuration (for the cooler-load banner).</summary>
     public string LoadDescription =>
@@ -187,26 +192,49 @@ public sealed class ComputeSharpGpuLoad : IGpuLoad
 
     public void Start()
     {
-        if (_running) return;
-        if (_lockClockMhz is int mhz)
+        lock (_stateLock)
         {
-            _clockLocked = NvidiaClockLock.TryLock(mhz, out var detail);
-            ClockLockDetail = detail;
+            if (_disposed) throw new ObjectDisposedException(nameof(ComputeSharpGpuLoad));
+            if (_running || _worker is not null) return;
+            if (_lockClockMhz is int mhz)
+            {
+                _clockLocked = NvidiaClockLock.TryLock(mhz, out var detail);
+                ClockLockDetail = detail;
+            }
+            LastError = null;
+            _running = true;
+            _worker = new Thread(Run) { IsBackground = true, Name = "GpuLoad", Priority = ThreadPriority.AboveNormal };
+            _worker.Start();
         }
-        _running = true;
-        _worker = new Thread(Run) { IsBackground = true, Name = "GpuLoad", Priority = ThreadPriority.AboveNormal };
-        _worker.Start();
     }
 
     public void Stop()
     {
-        _running = false;
-        _worker?.Join(2000);
-        _worker = null;
-        if (_clockLocked)
+        Thread? worker;
+        bool needResetClock;
+        lock (_stateLock)
         {
-            NvidiaClockLock.Reset();
+            _running = false;
+            worker = _worker;
+            needResetClock = _clockLocked;
             _clockLocked = false;
+        }
+
+        if (worker is not null && worker != Thread.CurrentThread)
+        {
+            if (worker.Join(5000))
+            {
+                lock (_stateLock)
+                {
+                    if (_worker == worker) _worker = null;
+                }
+            }
+        }
+
+        if (needResetClock)
+        {
+            if (!NvidiaClockLock.TryReset(out var resetDetail) && !string.IsNullOrWhiteSpace(resetDetail))
+                ClockLockDetail = "clock reset warning: " + resetDetail;
         }
     }
 
@@ -230,31 +258,47 @@ public sealed class ComputeSharpGpuLoad : IGpuLoad
     private void Run()
     {
         var sw = new Stopwatch();
-        while (_running)
+        try
         {
-            double duty = Intensity;
-            if (duty <= 0.001)
+            while (_running)
             {
-                Thread.Sleep(15);   // true idle
-                continue;
-            }
-            if (duty >= 0.999)
-            {
-                // Full duty: enqueue a batch before the implicit per-call sync to cut CPU launch bubbles.
-                for (int j = 0; j < _batch && _running; j++) Dispatch();
-                continue;
-            }
+                double duty = Intensity;
+                if (duty <= 0.001)
+                {
+                    Thread.Sleep(15);   // true idle
+                    continue;
+                }
+                if (duty >= 0.999)
+                {
+                    // Full duty: enqueue a batch before the implicit per-call sync to cut CPU launch bubbles.
+                    for (int j = 0; j < _batch && _running; j++) Dispatch();
+                    continue;
+                }
 
-            double onMs = PeriodMs * duty;
-            sw.Restart();
-            do
-            {
-                Dispatch();
-            }
-            while (_running && sw.Elapsed.TotalMilliseconds < onMs);
+                double onMs = PeriodMs * duty;
+                sw.Restart();
+                do
+                {
+                    Dispatch();
+                }
+                while (_running && sw.Elapsed.TotalMilliseconds < onMs);
 
-            double offMs = PeriodMs - sw.Elapsed.TotalMilliseconds;
-            if (offMs > 1.0) Thread.Sleep((int)offMs);
+                double offMs = PeriodMs - sw.Elapsed.TotalMilliseconds;
+                if (offMs > 1.0) Thread.Sleep((int)offMs);
+            }
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            _running = false;
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                if (_worker == Thread.CurrentThread) _worker = null;
+                if (_disposeBuffersOnWorkerExit) DisposeBuffersLocked();
+            }
         }
     }
 
@@ -281,10 +325,24 @@ public sealed class ComputeSharpGpuLoad : IGpuLoad
         return GraphicsDevice.GetDefault();
     }
 
+    private void DisposeBuffersLocked()
+    {
+        if (_buffersDisposed) return;
+        _buffersDisposed = true;
+        try { _buffer.Dispose(); } catch { }
+        try { _aux?.Dispose(); } catch { }
+    }
+
     public void Dispose()
     {
+        lock (_stateLock) _disposed = true;
         Stop();
-        _buffer.Dispose();
-        _aux?.Dispose();
+        lock (_stateLock)
+        {
+            // Never pull D3D12 buffers out from under a still-executing GPU dispatch; if the worker
+            // timed out on Join (e.g. GPU TDR), let the worker's finally block free them upon unwind.
+            if (_worker is null) DisposeBuffersLocked();
+            else _disposeBuffersOnWorkerExit = true;
+        }
     }
 }

@@ -25,25 +25,30 @@ public static class CoolerMath
         return list;
     }
 
-    /// <summary>Least-squares slope of y vs t in units per MINUTE (null if fewer than 3 points or t is flat).</summary>
+    /// <summary>Least-squares slope of y vs t in units per MINUTE (null if fewer than 3 finite points or t is flat).</summary>
     public static double? SlopePerMinute(IReadOnlyList<(double T, double Y)> pts)
     {
-        int n = pts.Count;
-        if (n < 3) return null;
+        int n = 0;
         double sx = 0, sy = 0, sxx = 0, sxy = 0;
-        foreach (var (t, y) in pts) { sx += t; sy += y; sxx += t * t; sxy += t * y; }
+        foreach (var (t, y) in pts)
+        {
+            if (!double.IsFinite(t) || !double.IsFinite(y)) continue;
+            n++; sx += t; sy += y; sxx += t * t; sxy += t * y;
+        }
+        if (n < 3) return null;
         double denom = n * sxx - sx * sx;
         if (Math.Abs(denom) < 1e-9) return null;
         double slopePerSec = (n * sxy - sx * sy) / denom;
-        return slopePerSec * 60.0;
+        return double.IsFinite(slopePerSec) ? slopePerSec * 60.0 : null;
     }
 
     /// <summary>Linear interpolation of y at <paramref name="x"/> over (x,y) points (unsorted ok); clamps to
-    /// the end values outside the data range. Null if there are no points.</summary>
+    /// the end values outside the data range. Null if there are no finite points.</summary>
     public static double? InterpolateAt(IReadOnlyList<(double X, double Y)> points, double x)
     {
-        if (points.Count == 0) return null;
-        var pts = points.OrderBy(p => p.X).ToList();
+        if (!double.IsFinite(x) || points.Count == 0) return null;
+        var pts = points.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y)).OrderBy(p => p.X).ToList();
+        if (pts.Count == 0) return null;
         if (x <= pts[0].X) return pts[0].Y;
         if (x >= pts[^1].X) return pts[^1].Y;
         for (int i = 1; i < pts.Count; i++)
@@ -51,6 +56,31 @@ public static class CoolerMath
             {
                 var (x0, y0) = pts[i - 1];
                 var (x1, y1) = pts[i];
+                if (Math.Abs(x1 - x0) < 1e-9) return (y0 + y1) * 0.5;
+                double t = (x - x0) / (x1 - x0);
+                return y0 + t * (y1 - y0);
+            }
+        return pts[^1].Y;
+    }
+
+    /// <summary>Strict linear interpolation of y at <paramref name="x"/> over finite (x,y) points.
+    /// Never extrapolates or clamps outside the measured [min X, max X] span — returns null when
+    /// <paramref name="x"/> is out of range so unreached reference wattages are never fabricated.</summary>
+    public static double? InterpolateStrict(IReadOnlyList<(double X, double Y)> points, double x)
+    {
+        if (!double.IsFinite(x) || points.Count == 0) return null;
+        var pts = points.Where(p => double.IsFinite(p.X) && double.IsFinite(p.Y)).OrderBy(p => p.X).ToList();
+        if (pts.Count == 0) return null;
+        const double tol = 1e-6;
+        if (x < pts[0].X - tol || x > pts[^1].X + tol) return null;
+        if (pts.Count == 1 || x <= pts[0].X) return pts[0].Y;
+        if (x >= pts[^1].X) return pts[^1].Y;
+        for (int i = 1; i < pts.Count; i++)
+            if (x <= pts[i].X)
+            {
+                var (x0, y0) = pts[i - 1];
+                var (x1, y1) = pts[i];
+                if (Math.Abs(x1 - x0) < 1e-9) return (y0 + y1) * 0.5;
                 double t = (x - x0) / (x1 - x0);
                 return y0 + t * (y1 - y0);
             }

@@ -147,10 +147,15 @@ public sealed class CoolerTestRunner
 
                 if (_fan?.CanControl == true)
                 {
-                    _fan.SetPercent(noise.FanPercent);
-                    _log?.Invoke($"\n== {noise.TargetDba:0} dBA → fan {noise.FanPercent:0}% (auto-set) ==");
-                    // brief spin-up so RPM reflects the new duty before the first step
-                    await SafeDelay(TimeSpan.FromSeconds(4), ct);
+                    _log?.Invoke($"\n== {noise.TargetDba:0} dBA → fan {noise.FanPercent:0}% (auto-set, verifying...) ==");
+                    bool fanVerified = _fan.TrySetPercentVerified(noise.FanPercent, TimeSpan.FromSeconds(8), out string fanEvidence);
+                    if (!fanVerified)
+                        throw new InvalidOperationException(
+                            $"Cooler fan control failed at {noise.TargetDba:0} dBA ({noise.FanPercent:0}%): {fanEvidence}. " +
+                            "Refusing to record a mislabeled noise curve.");
+                    _log?.Invoke($"   Fan verified: {fanEvidence}");
+                    // brief additional spin-up settle so RPM stabilizes before the first step
+                    await SafeDelay(TimeSpan.FromSeconds(2), ct);
                 }
                 else
                 {
@@ -232,18 +237,30 @@ public sealed class CoolerTestRunner
 
             onTick?.Invoke(t);
 
-            // Settle gate: past the minimum soak, power near target, and the temp slope is flat.
-            // Missing power telemetry must NOT count as ready — settling without knowing the
-            // achieved watts would label an unmeasured step as stabilized.
+            // Settle gate: past the minimum soak, power continuously measured and near target across the
+            // settle window, and the GPU temperature slope is flat across a sufficiently wide thermal span.
+            // Missing or stale power telemetry must NOT count as ready — a single early reading followed
+            // by nulls cannot satisfy the power span or freshness requirements.
             if (!settled && t.ElapsedSec >= opt.MinSoak.TotalSeconds)
             {
                 var window = SamplesInWindow(samples, opt.SettleWindow.TotalSeconds);
-                double? recentW = MeanOf(window, s => s.W);
+                double minSpanSec = opt.SettleWindow.TotalSeconds * 0.7;
+                var powerWindow = window.Where(s => s.W is double pw && double.IsFinite(pw) && pw > 0).ToList();
+                double maxPowerGapSec = Math.Max(5.0, opt.ThermalTelemetryGrace.TotalSeconds);
+                bool powerFresh = powerWindow.Count >= 2
+                    && (t.ElapsedSec - powerWindow[^1].T) <= maxPowerGapSec
+                    && WindowSpanSeconds(powerWindow) >= minSpanSec;
+                double? recentW = powerFresh ? MeanOf(powerWindow, s => s.W) : null;
                 bool powerReady = recentW is double w && Math.Abs(w - targetW) <= opt.PowerSettleBandW;
-                double? slope = CoolerMath.SlopePerMinute(
-                    window.Where(s => s.Gpu is not null).Select(s => (s.T, s.Gpu!.Value)).ToList());
+
+                var gpuWindow = window
+                    .Where(s => s.Gpu is double g && double.IsFinite(g))
+                    .Select(s => (s.T, s.Gpu!.Value))
+                    .ToList();
+                bool gpuSpanOk = gpuWindow.Count >= 3 && (gpuWindow[^1].T - gpuWindow[0].T) >= minSpanSec;
+                double? slope = gpuSpanOk ? CoolerMath.SlopePerMinute(gpuWindow) : null;
                 if (powerReady && slope is double sl && Math.Abs(sl) <= opt.SettleSlopeCPerMin
-                    && WindowSpanSeconds(window) >= opt.SettleWindow.TotalSeconds * 0.7)
+                    && WindowSpanSeconds(window) >= minSpanSec)
                 {
                     settled = true;
                     stepCts.Cancel();   // end this step early; the outer ct still aborts the whole run
@@ -283,20 +300,21 @@ public sealed class CoolerTestRunner
     private static double? MeanOf(List<SoakSample> w, Func<SoakSample, double?> sel)
     {
         double sum = 0; int n = 0;
-        foreach (var s in w) if (sel(s) is double v) { sum += v; n++; }
+        foreach (var s in w) if (sel(s) is double v && double.IsFinite(v)) { sum += v; n++; }
         return n > 0 ? sum / n : null;
     }
 
-    /// <summary>Interpolate a step field at <paramref name="x"/> watts along the measured power axis
-    /// (X = achieved watts only). Steps without a measured achieved power are skipped — falling back
-    /// to the target would fabricate an X coordinate and present an unmeasured point as data.</summary>
-    private static double? InterpolateStepField(List<CoolerStep> steps, double x, Func<CoolerStep, double?> sel)
+    /// <summary>Strictly interpolate a step field at <paramref name="x"/> watts along the measured power axis
+    /// (X = achieved watts of settled steps only). Never clamps or extrapolates outside the measured power
+    /// span — unreached reference wattages or unsettled steps return null rather than fabricated numbers.</summary>
+    internal static double? InterpolateStepField(List<CoolerStep> steps, double x, Func<CoolerStep, double?> sel)
     {
         var pts = steps
-            .Where(s => sel(s) is not null && s.AchievedW is not null)
+            .Where(s => s.Settled && sel(s) is double y && double.IsFinite(y)
+                        && s.AchievedW is double w && double.IsFinite(w) && w > 0)
             .Select(s => (s.AchievedW!.Value, sel(s)!.Value))
             .ToList();
-        return CoolerMath.InterpolateAt(pts, x);
+        return CoolerMath.InterpolateStrict(pts, x);
     }
 
     private static async Task SafeDelay(TimeSpan d, CancellationToken ct)

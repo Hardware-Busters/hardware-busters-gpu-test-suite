@@ -34,8 +34,8 @@ public sealed class MethodTextScrubberTests
     {
         var pattern = MethodTextScrubber.CreateUserNamePattern("DESKTOP-EXAMPLE$");
 
-        Assert.True(pattern.IsMatch("profile of desktop-example$ failed"));
-        Assert.False(pattern.IsMatch("profile of DESKTOP-EXAMPLE$x failed"));
+        Assert.Matches(pattern, "profile of desktop-example$ failed");
+        Assert.DoesNotMatch(pattern, "profile of DESKTOP-EXAMPLE$x failed");
     }
 
     [Fact]
