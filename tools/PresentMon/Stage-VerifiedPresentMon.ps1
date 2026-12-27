@@ -10,7 +10,7 @@ $expectedHash = 'b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1a
 $assetUrl = 'https://github.com/GameTechDev/PresentMon/releases/download/v2.6.0/PresentMon-2.6.0-x64.exe'
 $temporaryDownload = $null
 try {
-    New-Item -ItemType Directory -Path $ReleaseStage -Force | Out-Null
+    $ReleaseStage = (New-Item -ItemType Directory -Path $ReleaseStage -Force).FullName
     if ([string]::IsNullOrWhiteSpace($DownloadedFile)) {
         $temporaryDownload = Join-Path $ReleaseStage ("PresentMon-2.6.0-download-{0}.exe" -f [guid]::NewGuid())
         Invoke-WebRequest -Uri $assetUrl -OutFile $temporaryDownload
