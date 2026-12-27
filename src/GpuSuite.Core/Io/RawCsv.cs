@@ -12,8 +12,8 @@ namespace GpuSuite.Core.Io;
 public static class RawCsv
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-    private static string F(double? v) => v is double d && !double.IsNaN(d) ? d.ToString("0.####", Inv) : "";
-    private static string F(double v) => double.IsNaN(v) ? "" : v.ToString("0.####", Inv);
+    private static string F(double? v) => v is double d && double.IsFinite(d) ? d.ToString("0.####", Inv) : "";
+    private static string F(double v) => double.IsFinite(v) ? v.ToString("0.####", Inv) : "";
 
     // ---------- Frames ----------
     public const string FrameHeader = "TimeSec,FrameTimeMs,Fps,DisplayedTimeMs,GpuBusyMs";
@@ -151,8 +151,8 @@ public static class RawCsv
     }
 
     private static double D(string[] c, int i) =>
-        i < c.Length && double.TryParse(c[i], NumberStyles.Float, Inv, out var v) ? v : 0;
+        i < c.Length && double.TryParse(c[i], NumberStyles.Float, Inv, out var v) && double.IsFinite(v) ? v : 0;
 
     private static double? N(string[] c, int i) =>
-        i < c.Length && double.TryParse(c[i], NumberStyles.Float, Inv, out var v) ? v : null;
+        i < c.Length && double.TryParse(c[i], NumberStyles.Float, Inv, out var v) && double.IsFinite(v) ? v : null;
 }

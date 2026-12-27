@@ -152,7 +152,7 @@ public sealed class CaptureCardSupportPolicyTests
     {
         IReadOnlyList<DoctorCheck> doctor =
         [
-            new(".NET 9 desktop runtime", DoctorStatus.Ok, "present"),
+            new(".NET 10 desktop runtime", DoctorStatus.Ok, "present"),
             new("Capture-card vision stream (FFmpeg)", DoctorStatus.Ok, "bounded stream probe; no image retained"),
             new("PresentMon (FPS / frametime)", DoctorStatus.Ok, "present"),
             new("Capture-card model (full automation)", DoctorStatus.Ok, "qualified"),

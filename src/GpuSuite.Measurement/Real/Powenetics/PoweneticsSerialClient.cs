@@ -19,6 +19,7 @@ public sealed class PoweneticsSerialClient : IDisposable
     private Action<PowerSample>? _onSample;
     private readonly double _minIntervalSec;   // decimation floor (s) between KEPT samples; 0 = keep every frame
     private double _lastKeptT = double.NegativeInfinity;
+    private double _lastFrameT = double.NegativeInfinity;
 
     public long FramesParsed => _assembler.FramesParsed;
 
@@ -43,17 +44,58 @@ public sealed class PoweneticsSerialClient : IDisposable
         return true;
     }
 
+    /// <summary>Assigns monotonic timestamps across a burst of <paramref name="count"/> frames arriving in one
+    /// serial read callback at <paramref name="batchEndSec"/> so bursty USB reads do not collapse multiple
+    /// consecutive 1 kHz PMD frames onto the same timestamp and over-decimate them.</summary>
+    internal static double[] AssignBurstTimestamps(
+        double batchEndSec, int count, double lastTimestampSec, double nominalStepSec = 0.001)
+    {
+        if (count <= 0) return Array.Empty<double>();
+        double clampedEnd = double.IsNegativeInfinity(lastTimestampSec)
+            ? Math.Max(0, batchEndSec)
+            : Math.Max(lastTimestampSec, batchEndSec);
+        if (count == 1) return new[] { clampedEnd };
+
+        double start = clampedEnd - (count - 1) * nominalStepSec;
+        if (start < 0) start = 0;
+
+        var result = new double[count];
+        if (!double.IsNegativeInfinity(lastTimestampSec) && start <= lastTimestampSec)
+        {
+            double span = clampedEnd - lastTimestampSec;
+            double step = span > 0 ? span / count : 0;
+            for (int i = 0; i < count; i++) result[i] = lastTimestampSec + (i + 1) * step;
+        }
+        else
+        {
+            double span = clampedEnd - start;
+            double step = count > 1 ? span / (count - 1) : 0;
+            for (int i = 0; i < count; i++) result[i] = start + i * step;
+        }
+        return result;
+    }
+
     public void Open(Action<PowerSample> onSample)
     {
         _onSample = onSample;
-        _sp = new SerialPortStream(_port, 921600, 8, Parity.None, StopBits.One);
-        _sp.DataReceived += OnDataReceived;
-        _sp.Open();
-        _sw.Restart();
-        // Enter streaming mode: Calibration OK, then Stream.
-        _sp.Write(PoweneticsProtocol.CalibrationOk, 0, PoweneticsProtocol.CalibrationOk.Length);
-        Thread.Sleep(100);
-        _sp.Write(PoweneticsProtocol.StreamMode, 0, PoweneticsProtocol.StreamMode.Length);
+        try
+        {
+            _lastKeptT = double.NegativeInfinity;
+            _lastFrameT = double.NegativeInfinity;
+            _sp = new SerialPortStream(_port, 921600, 8, Parity.None, StopBits.One);
+            _sp.DataReceived += OnDataReceived;
+            _sp.Open();
+            _sw.Restart();
+            // Enter streaming mode: Calibration OK, then Stream.
+            _sp.Write(PoweneticsProtocol.CalibrationOk, 0, PoweneticsProtocol.CalibrationOk.Length);
+            Thread.Sleep(100);
+            _sp.Write(PoweneticsProtocol.StreamMode, 0, PoweneticsProtocol.StreamMode.Length);
+        }
+        catch
+        {
+            Close();
+            throw;
+        }
     }
 
     private void OnDataReceived(object? sender, SerialDataReceivedEventArgs e)
@@ -72,11 +114,16 @@ public sealed class PoweneticsSerialClient : IDisposable
             double t = _sw.Elapsed.TotalSeconds;
             lock (_lock)
             {
-                foreach (var payload in _assembler.Push(buf))
+                var payloads = _assembler.Push(buf).ToList();
+                if (payloads.Count == 0) return;
+                var timestamps = AssignBurstTimestamps(t, payloads.Count, _lastFrameT);
+                _lastFrameT = timestamps[^1];
+                for (int i = 0; i < payloads.Count; i++)
                 {
-                    var sample = PoweneticsProtocol.Decode(payload, t);
+                    double sampleT = timestamps[i];
+                    var sample = PoweneticsProtocol.Decode(payloads[i], sampleT);
                     if (!PoweneticsProtocol.IsPlausible(sample)) continue;
-                    if (!KeepSample(t, ref _lastKeptT, _minIntervalSec)) continue;   // decimate to the configured rate
+                    if (!KeepSample(sampleT, ref _lastKeptT, _minIntervalSec)) continue;   // decimate to the configured rate
                     _onSample?.Invoke(sample);
                 }
             }
@@ -86,17 +133,18 @@ public sealed class PoweneticsSerialClient : IDisposable
 
     public void Close()
     {
+        var sp = Interlocked.Exchange(ref _sp, null);
+        _onSample = null;
+        if (sp is null) return;
+        try { sp.DataReceived -= OnDataReceived; } catch { }
         try
         {
-            if (_sp is not null)
-            {
-                _sp.DataReceived -= OnDataReceived;
-                if (_sp.IsOpen) _sp.Close();
-                _sp.Dispose();
-            }
+            try { if (sp.IsOpen) sp.Close(); } catch { }
         }
-        catch { }
-        finally { _sp = null; }
+        finally
+        {
+            try { sp.Dispose(); } catch { }
+        }
     }
 
     public void Dispose() => Close();
@@ -137,7 +185,11 @@ public sealed class PoweneticsSerialClient : IDisposable
             }
         }
         catch { /* not a Powenetics port */ }
-        finally { try { sp?.Close(); sp?.Dispose(); } catch { } }
+        finally
+        {
+            try { if (sp?.IsOpen == true) sp.Close(); } catch { }
+            try { sp?.Dispose(); } catch { }
+        }
         return frames;
     }
 }

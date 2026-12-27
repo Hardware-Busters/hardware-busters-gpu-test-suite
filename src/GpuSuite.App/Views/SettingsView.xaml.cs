@@ -19,4 +19,10 @@ public partial class SettingsView : UserControl
         if (DataContext is SettingsViewModel vm && vm.SaveApiKey("anthropic", AnthropicKeyBox.Password))
             AnthropicKeyBox.Clear();
     }
+
+    private void SaveClusterKey_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is SettingsViewModel vm && vm.SaveApiKey("cluster", ClusterKeyBox.Password))
+            ClusterKeyBox.Clear();
+    }
 }

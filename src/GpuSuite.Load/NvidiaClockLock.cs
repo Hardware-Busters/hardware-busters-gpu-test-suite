@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using GpuSuite.Core.Io;
 
 namespace GpuSuite.Load;
 
@@ -16,6 +17,9 @@ public static class NvidiaClockLock
     public static bool TryLock(int graphicsMhz, out string detail)
         => Run($"-lgc {graphicsMhz},{graphicsMhz}", out detail);
 
+    /// <summary>Reset the locked graphics clock to default and return whether nvidia-smi succeeded.</summary>
+    public static bool TryReset(out string detail) => Run("-rgc", out detail);
+
     /// <summary>Reset the locked graphics clock to default (best-effort).</summary>
     public static void Reset() => Run("-rgc", out _);
 
@@ -24,19 +28,12 @@ public static class NvidiaClockLock
         detail = "";
         try
         {
-            var psi = new ProcessStartInfo("nvidia-smi", args)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            using var p = Process.Start(psi);
-            if (p is null) { detail = "nvidia-smi not found"; return false; }
-            string outp = (p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd()).Trim();
-            p.WaitForExit(8000);
-            detail = outp;
-            return p.ExitCode == 0;
+            var psi = new ProcessStartInfo("nvidia-smi", args);
+            var res = BoundedProcess.Run(psi, TimeSpan.FromSeconds(8));
+            if (!res.Started) { detail = "nvidia-smi not found"; return false; }
+            if (res.TimedOut) { detail = "nvidia-smi timed out after 8s"; return false; }
+            detail = (res.StandardOutput + " " + res.StandardError).Trim();
+            return res.ExitCode == 0;
         }
         catch (Exception ex)
         {

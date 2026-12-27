@@ -22,32 +22,41 @@ public sealed class LateRtssFrameProvider : IFrameCaptureProvider
     {
         StopRtss();
         var process = StartRtss();
-
-        await WaitForSharedMemoryAsync(ct).ConfigureAwait(false);
-        bool hooked = await RtssFrameProvider.WaitForLiveHookAsync(target, 12_000, ct).ConfigureAwait(false);
-        bool restarted = false;
-        if (!hooked)
+        try
         {
-            // Live Ratchet validation exposed a real RTSS state where the shared-memory server started but the
-            // game's frame ring never appeared; three four-minute attempts then produced zero frames. A clean
-            // second RTSS process while the already-warm game is presenting reliably recovered the hook. Pay
-            // this bounded retry before MarkStart instead of consuming whole benchmark attempts.
-            restarted = true;
+            await WaitForSharedMemoryAsync(ct).ConfigureAwait(false);
+            bool hooked = await RtssFrameProvider.WaitForLiveHookAsync(target, 12_000, ct).ConfigureAwait(false);
+            bool restarted = false;
+            if (!hooked)
+            {
+                // Live Ratchet validation exposed a real RTSS state where the shared-memory server started but the
+                // game's frame ring never appeared; three four-minute attempts then produced zero frames. A clean
+                // second RTSS process while the already-warm game is presenting reliably recovered the hook. Pay
+                // this bounded retry before MarkStart instead of consuming whole benchmark attempts.
+                restarted = true;
+                try { process.Dispose(); } catch { }
+                StopRtss();
+                await Task.Delay(500, ct).ConfigureAwait(false);
+                process = StartRtss();
+                await WaitForSharedMemoryAsync(ct).ConfigureAwait(false);
+                hooked = await RtssFrameProvider.WaitForLiveHookAsync(target, 15_000, ct).ConfigureAwait(false);
+            }
+
+            // The hook is already proven when possible. StartAsync repeats an 8s bounded proof, which also covers
+            // the rare race where the ring begins advancing immediately after the recovery deadline.
+            var inner = await new RtssFrameProvider().StartAsync(target, ct).ConfigureAwait(false);
+            string startup = hooked
+                ? restarted ? "late RTSS hook recovered after one clean restart" : "late RTSS live hook verified"
+                : restarted ? "late RTSS hook absent after clean restart; capture will fail safe if it does not attach" : "late RTSS hook not yet visible";
+            return new Session(inner, process, startup);
+        }
+        catch
+        {
+            // Never leave RTSS's global hook active if startup is cancelled or throws before Session takes ownership.
             try { process.Dispose(); } catch { }
             StopRtss();
-            await Task.Delay(500, ct).ConfigureAwait(false);
-            process = StartRtss();
-            await WaitForSharedMemoryAsync(ct).ConfigureAwait(false);
-            hooked = await RtssFrameProvider.WaitForLiveHookAsync(target, 15_000, ct).ConfigureAwait(false);
+            throw;
         }
-
-        // The hook is already proven when possible. StartAsync repeats an 8s bounded proof, which also covers
-        // the rare race where the ring begins advancing immediately after the recovery deadline.
-        var inner = await new RtssFrameProvider().StartAsync(target, ct).ConfigureAwait(false);
-        string startup = hooked
-            ? restarted ? "late RTSS hook recovered after one clean restart" : "late RTSS live hook verified"
-            : restarted ? "late RTSS hook absent after clean restart; capture will fail safe if it does not attach" : "late RTSS hook not yet visible";
-        return new Session(inner, process, startup);
     }
 
     private Process StartRtss() => Process.Start(new ProcessStartInfo(_rtssExePath)

@@ -78,8 +78,8 @@ public sealed class CoolerReportGenerator
 
         var gpuSeries = r.Levels.Select((lvl, i) => new SvgCharts.XySeries(
             $"{F(lvl.TargetDba, "0")} dBA",
-            lvl.Steps.Where(s => s.GpuTempC is not null)
-                     .Select(s => (s.AchievedW ?? s.TargetW, s.GpuTempC!.Value)).ToList(),
+            lvl.Steps.Where(s => s.AchievedW is double w && double.IsFinite(w) && s.GpuTempC is double t && double.IsFinite(t))
+                     .Select(s => (s.AchievedW!.Value, s.GpuTempC!.Value)).ToList(),
             SvgCharts.ColorFor(i))).Where(s => s.Points.Count > 0).ToList();
 
         sb.Append("<figure class=\"wide\"><figcaption>GPU temperature vs heat load — one curve per noise-normalized fan speed (lower is better)</figcaption>");
@@ -90,8 +90,8 @@ public sealed class CoolerReportGenerator
         {
             var memSeries = r.Levels.Select((lvl, i) => new SvgCharts.XySeries(
                 $"{F(lvl.TargetDba, "0")} dBA",
-                lvl.Steps.Where(s => s.MemTempC is not null)
-                         .Select(s => (s.AchievedW ?? s.TargetW, s.MemTempC!.Value)).ToList(),
+                lvl.Steps.Where(s => s.AchievedW is double w && double.IsFinite(w) && s.MemTempC is double t && double.IsFinite(t))
+                         .Select(s => (s.AchievedW!.Value, s.MemTempC!.Value)).ToList(),
                 SvgCharts.ColorFor(i))).Where(s => s.Points.Count > 0).ToList();
             sb.Append("<figure class=\"wide\"><figcaption>Memory temperature vs heat load</figcaption>");
             sb.Append(SvgCharts.MultiLineXY(memSeries, "Heat load (W)", "Memory temperature (°C)"));

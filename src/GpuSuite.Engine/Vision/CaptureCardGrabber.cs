@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 
 namespace GpuSuite.Engine.Vision;
 
@@ -192,21 +193,18 @@ public sealed class CaptureCardGrabber
 
     private static async Task<(bool ok, string stderr)> RunAsync(string exe, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(exe) { RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo(exe);
         foreach (var a in args) psi.ArgumentList.Add(a);   // ArgumentList quotes each item (handles the spaces in "Elgato 4K Pro")
 
-        using var p = new Process { StartInfo = psi };
-        var sb = new StringBuilder();
-        p.ErrorDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-        try { if (!p.Start()) return (false, "failed to start ffmpeg"); }
+        try
+        {
+            var res = await BoundedProcess.RunAsync(psi, timeout, ct).ConfigureAwait(false);
+            if (!res.Started) return (false, "failed to start ffmpeg");
+            if (res.TimedOut) return (false, res.StandardError + "\n(ffmpeg timed out)");
+            return (res.ExitCode == 0, res.StandardError);
+        }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex) { return (false, ex.Message); }
-        p.BeginErrorReadLine();
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(timeout);
-        try { await p.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
-        catch (OperationCanceledException) { try { p.Kill(true); } catch { } return (false, sb + "\n(ffmpeg timed out)"); }
-        return (p.ExitCode == 0, sb.ToString());
     }
 
     /// <summary>Read PNG width/height from the IHDR header (bytes 16..23, big-endian) — no image library.

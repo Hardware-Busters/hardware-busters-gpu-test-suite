@@ -1,8 +1,8 @@
 {
-  "schema": 1,
-  "sourceRevision": "retained privately",
-  "generatedUtc": "2026-12-22T00:10:32.9245843Z",
+  "generatedUtc": "2026-12-27T10:30:17.1101102Z",
   "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
+  "sourceRevision": "retained privately",
+  "schema": 1,
   "files": [
     {
       "path": ".gitattributes",
@@ -51,13 +51,13 @@
     },
     {
       "path": ".github/workflows/ci.yml",
-      "sha256": "52ae7dbfc6945e130130eef1d6dff76edaa81204548abe5bba8a71ac9a332e81",
-      "bytes": 1927
+      "sha256": "f1e8f9db2746e0153129cd640bbcf77b8fb38313dc40c127ed3f74d9aebdd1ea",
+      "bytes": 2059
     },
     {
       "path": ".github/workflows/codeql.yml",
-      "sha256": "52f74c90e8523b51fedce89a0ae123af504ed5690d6a74416dbc8accee832027",
-      "bytes": 634
+      "sha256": "b972b1711e3a0459d6350a6719c94c58b3fe72466049c61405b6ada2113112c1",
+      "bytes": 766
     },
     {
       "path": ".github/workflows/dco.yml",
@@ -71,8 +71,8 @@
     },
     {
       "path": ".github/workflows/release.yml",
-      "sha256": "d0343515857568ea875a80228cd16458a664fa65e6b78a678cadd5f94d1ef119",
-      "bytes": 6678
+      "sha256": "60dc15e2bb3b88ab92b12923f54aebb691d159b959b6fff42504c811f3288d7c",
+      "bytes": 6810
     },
     {
       "path": ".gitignore",
@@ -336,8 +336,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "29e131de723e0fed22b23e2fe3618e523b2c54ab228aec1fbf76efc41a73e829",
-      "bytes": 4190
+      "sha256": "697d6a3aec5c21ceef3b9e1a36cafaf574bde4d201886d87bf95bf7ec1eb343e",
+      "bytes": 4191
     },
     {
       "path": "REQUIREMENTS.txt",
@@ -351,7 +351,7 @@
     },
     {
       "path": "settings.example.json",
-      "sha256": "3b835df086837935693e274f5502f4b4785bf0857d228e14e7c17dc64e0bcb31",
+      "sha256": "7ba883466c06fa104e8b8e8bac85719b747c1998a852fb4cc56723dadd014dfb",
       "bytes": 717
     },
     {
@@ -366,8 +366,8 @@
     },
     {
       "path": "src/GpuSuite.App/App.xaml.cs",
-      "sha256": "eb1c32c0b842449b4ee0b7cd1c3ca8befc0708160e035b697bee07cb94e3e9ef",
-      "bytes": 6712
+      "sha256": "fadc9af71b9c3e6926a87c870b56b184e197e550e0d14d50b0276657f6a671f8",
+      "bytes": 7452
     },
     {
       "path": "src/GpuSuite.App/Converters/Converters.cs",
@@ -386,8 +386,8 @@
     },
     {
       "path": "src/GpuSuite.App/GpuSuite.App.csproj",
-      "sha256": "c7c2af34437953d811b30989d6d3f1dd1727d7b0f55371cd40bc72f4a1535083",
-      "bytes": 2464
+      "sha256": "6e2d520b488ab1c374cf1804d0fa54a27fdcab8351cf6054c19c4881321daa90",
+      "bytes": 2465
     },
     {
       "path": "src/GpuSuite.App/MainWindow.xaml",
@@ -416,8 +416,8 @@
     },
     {
       "path": "src/GpuSuite.App/Services/CoolerService.cs",
-      "sha256": "5f30fd2273ed3c1eb7ad91872c51fc1ab354a3cc34947721c39bedd2bf201705",
-      "bytes": 7173
+      "sha256": "db81899cac8f8a73c6f10c18e2238b0653d6e4428f5bb2324a1dd87010158f5e",
+      "bytes": 7929
     },
     {
       "path": "src/GpuSuite.App/Services/DisclaimerService.cs",
@@ -476,8 +476,8 @@
     },
     {
       "path": "src/GpuSuite.App/Services/RunService.cs",
-      "sha256": "ecc7542fbe0fc9f2deb018c533c6b48fd8070de8aca53cbab201ee3c5ad22b04",
-      "bytes": 4822
+      "sha256": "a84fd5c69c06652b782e37c2114f16925f3db8674870f27d74fb69b41048a925",
+      "bytes": 5548
     },
     {
       "path": "src/GpuSuite.App/Services/Workspace.cs",
@@ -566,13 +566,13 @@
     },
     {
       "path": "src/GpuSuite.App/ViewModels/RunViewModel.cs",
-      "sha256": "f23dc174dec99244581abacfb9f2a7f2c8dc73d3b9cfe8318440f87cf67c05f3",
-      "bytes": 38869
+      "sha256": "4dca70d4521d33fac0f777817a07d5d8d6305cacda0c6af197853f0d793f63af",
+      "bytes": 39155
     },
     {
       "path": "src/GpuSuite.App/ViewModels/SettingsViewModel.cs",
-      "sha256": "e27778d07bda9dd9d0adb43d5ef6526f93d174c2386e7c24c87a79897b032f05",
-      "bytes": 15086
+      "sha256": "3cc46234d86fd89422ccf8db5e2ff02825b0240ca55e78aebf88ea796ac7330d",
+      "bytes": 15468
     },
     {
       "path": "src/GpuSuite.App/Views/AuthorStudioView.xaml",
@@ -686,13 +686,13 @@
     },
     {
       "path": "src/GpuSuite.App/Views/SettingsView.xaml",
-      "sha256": "6534663a8cd0c711fab7f90da9a2697b395aa842e07769131224dd3894a33d8b",
-      "bytes": 28168
+      "sha256": "2fedfeb55e4a4b051586bd038deb828b255f655b4a6116079541ad0931e86b75",
+      "bytes": 28925
     },
     {
       "path": "src/GpuSuite.App/Views/SettingsView.xaml.cs",
-      "sha256": "31dea27f0af99aa868689fef6cd8e52409793a875482e479c7b33d4c77ab5bfe",
-      "bytes": 688
+      "sha256": "e1786caf9c465353f18bc3123ffe9a39986eafbb356e4582485a247eee0f69de",
+      "bytes": 915
     },
     {
       "path": "src/GpuSuite.Authoring/AuthoringEditCommitCoordinator.cs",
@@ -711,8 +711,8 @@
     },
     {
       "path": "src/GpuSuite.Authoring/DraftPackDocumentsService.cs",
-      "sha256": "98bbc9c1998281e428b9d822a2db05e2803c3ac0818e80335a9c4e4228c3ce4d",
-      "bytes": 32074
+      "sha256": "59fc912001a605ce0b766617830838bb8fad83a5979a80ff15262cb12740a47f",
+      "bytes": 33158
     },
     {
       "path": "src/GpuSuite.Authoring/DraftPackModels.cs",
@@ -726,8 +726,8 @@
     },
     {
       "path": "src/GpuSuite.Authoring/DraftRouteAndFileService.cs",
-      "sha256": "7c7733749ed416c699a1a5b08fee70663d57a0b7d9fde8012e76530ba05a6414",
-      "bytes": 24940
+      "sha256": "1573470714a2f10889f852d1e1e8d0c5e2a357a86680ffc310e07714607f2688",
+      "bytes": 25093
     },
     {
       "path": "src/GpuSuite.Authoring/DraftUndoHistory.cs",
@@ -736,8 +736,8 @@
     },
     {
       "path": "src/GpuSuite.Authoring/GpuSuite.Authoring.csproj",
-      "sha256": "44085108ace77337f242b9f7a21ea8c6e2cb7eb71036355596478852a4f1fe33",
-      "bytes": 593
+      "sha256": "ea06fdb01b3c2828b4a232d7cccc8237528d7e73694ae0236b50dc61ea6bc306",
+      "bytes": 594
     },
     {
       "path": "src/GpuSuite.Calibration/CalibrationSession.cs",
@@ -756,8 +756,8 @@
     },
     {
       "path": "src/GpuSuite.Calibration/GpuSuite.Calibration.csproj",
-      "sha256": "98c1bbc5248b149f96e500c2b8e481c63da8b9e323e60be01d9a85b9dddc0ed1",
-      "bytes": 1284
+      "sha256": "c332520ca7f82e7fc5a956410f6f40f5d69d75b63f94e9b0166890c3904a2bfb",
+      "bytes": 1287
     },
     {
       "path": "src/GpuSuite.Calibration/Graph/MenuGraphBuilder.cs",
@@ -871,18 +871,18 @@
     },
     {
       "path": "src/GpuSuite.Cli/CoolerCommands.cs",
-      "sha256": "42ea1beefa80ee8745785ae7d331b15507383364286a3f3de77f7d2341b57546",
-      "bytes": 20502
+      "sha256": "ddbd08af42272d03b57a273b7a10ae03e74fbc8af8b50ba9b1446371e7d1613d",
+      "bytes": 20662
     },
     {
       "path": "src/GpuSuite.Cli/DiagnosticsCommands.cs",
-      "sha256": "6870f53f140216ca9be1189c7383a52bb86996f555d4a9067d16e85e0eaf4e3f",
-      "bytes": 22649
+      "sha256": "46890116d2c1072ce221c69a4a2cbebae3c89bbfdf6eed0d07b2a589784e6136",
+      "bytes": 24209
     },
     {
       "path": "src/GpuSuite.Cli/GpuSuite.Cli.csproj",
-      "sha256": "d62df5e6beb902c7daa39a45dd31491d9aa5f97a5e208abf4042353772cdb6d7",
-      "bytes": 2148
+      "sha256": "ece604f371cd5d352b0e5ff0d08e08548f2cb2a0f58aa3ea80fa4ed25bd1a535",
+      "bytes": 2149
     },
     {
       "path": "src/GpuSuite.Cli/Gx10Command.cs",
@@ -946,8 +946,13 @@
     },
     {
       "path": "src/GpuSuite.Core/GpuSuite.Core.csproj",
-      "sha256": "08f6312a86c9ea901c1f6d478fd0bcc9b666c69582b383b56eb4b738733f13a6",
-      "bytes": 352
+      "sha256": "e3ecb704b7e23a45d3233dd866d32e6070e6a6679303aa4ef80a98cba76f40e9",
+      "bytes": 353
+    },
+    {
+      "path": "src/GpuSuite.Core/Io/BoundedProcess.cs",
+      "sha256": "9149ff0ac23d58806614f49b5415dfe3876c3f5ff3db0e69db903d3d72005972",
+      "bytes": 4317
     },
     {
       "path": "src/GpuSuite.Core/Io/Json.cs",
@@ -956,8 +961,8 @@
     },
     {
       "path": "src/GpuSuite.Core/Io/RawCsv.cs",
-      "sha256": "946ec5ca375b47790491333aab433e458c206626857a2184ea8d3a67c4f135e7",
-      "bytes": 6165
+      "sha256": "29b8cc0d43973bce452035a41c38952a7ff7cb4654f1c7c76ff036a251b2ae0b",
+      "bytes": 6214
     },
     {
       "path": "src/GpuSuite.Core/Io/RunPaths.cs",
@@ -1036,13 +1041,13 @@
     },
     {
       "path": "src/GpuSuite.Core/Security/ApiKeyStore.cs",
-      "sha256": "2b3213d8fb6f3ee82f5d98b96faa67b88e1b658b478e77d27d5f3c175b86153b",
-      "bytes": 3886
+      "sha256": "54de1dff71bc95a69673e810c3a8ce9f89d74811391e1c9700705496d8c5370a",
+      "bytes": 4224
     },
     {
       "path": "src/GpuSuite.Core/Stats/Statistics.cs",
-      "sha256": "0c2b6a331882344c910ef6726eb3286fae8fc1a68b5b84a9f13e22042ebe117b",
-      "bytes": 14538
+      "sha256": "100a592c77feef3f3415f299b5fefa2301f9faa2dba99ea881518d00c7b11a5d",
+      "bytes": 14700
     },
     {
       "path": "src/GpuSuite.Engine/Aggregation/ResultAggregator.cs",
@@ -1081,8 +1086,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Automation/InputAutomationEngine.cs",
-      "sha256": "63782262919694808121140ac35e5369bb7aa697d20aecf813bb8a9d794c8756",
-      "bytes": 129234
+      "sha256": "b4f65fd3c33506b3690be24f015c09b6e0e3500369784a45abd65151b75ae859",
+      "bytes": 129552
     },
     {
       "path": "src/GpuSuite.Engine/Automation/MeasuredWindowGate.cs",
@@ -1111,8 +1116,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Automation/VisionNavSupervisor.cs",
-      "sha256": "df168212010ae25501369bcd6d90afc0f15e3c473250d3adb97d25209862cdaf",
-      "bytes": 32558
+      "sha256": "a30d7e0b0a9409e152b6fb252ca99ff3162f097c8f37c3e6fa743f2941238fa5",
+      "bytes": 35770
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/CaptureCardSupportPolicy.cs",
@@ -1121,8 +1126,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/DoctorService.cs",
-      "sha256": "4130013ecdcc462ee9c7987c4ae2c88c4b543a1f9fcab8498729ad235ff2ced9",
-      "bytes": 30766
+      "sha256": "80131c5ab683823e411989da063c4ae7a88453198b303bccffe87334ebe1d82b",
+      "bytes": 30619
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/FrameCapturePreflightPolicy.cs",
@@ -1146,8 +1151,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Diagnostics/WindowsSqliteReader.cs",
-      "sha256": "a194a52105773eb0ebdcbde2405e84a64e5a4e92b08547ff3e2cad05667acc7f",
-      "bytes": 4089
+      "sha256": "7559bff81c4067040566023a9ff55184ba730b61564f3366d6d3815e162b39b6",
+      "bytes": 4308
     },
     {
       "path": "src/GpuSuite.Engine/Discovery/CatalogService.cs",
@@ -1186,13 +1191,13 @@
     },
     {
       "path": "src/GpuSuite.Engine/GpuSuite.Engine.csproj",
-      "sha256": "b2e7b24a0195c13f2fe0480352fc4782ef40c8c499db18d28c62dae301f22a67",
-      "bytes": 970
+      "sha256": "538001af6159469a5b39d4916882068bb797136d76e3ca13152afe08d8efcd57",
+      "bytes": 971
     },
     {
       "path": "src/GpuSuite.Engine/Launch/GameLauncher.cs",
-      "sha256": "1001b441a2c1f799af31be81fb20edd7173e0b17a4431294a4d8c532a9bf3cfa",
-      "bytes": 68642
+      "sha256": "4de37f60faaba5e5209d789fab603233e7fdf35be810968d109ddcf846845a7a",
+      "bytes": 71075
     },
     {
       "path": "src/GpuSuite.Engine/Launch/ScreenTidy.cs",
@@ -1231,8 +1236,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Orchestration/TestOrchestrator.cs",
-      "sha256": "a296cc0ee617fa14d994b446d59502269d1f6bd42636ef16385a98b97614036e",
-      "bytes": 75248
+      "sha256": "8d50aa6795e0fc800168fc5bbbaefecc77c06c73473a5c47d4f79c7e04f9c21f",
+      "bytes": 76077
     },
     {
       "path": "src/GpuSuite.Engine/Profiles/ProfileAssetLocator.cs",
@@ -1246,8 +1251,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Profiles/ProfilePackManager.cs",
-      "sha256": "65abb0b8c635de66f8a3fb8c79ceb6edcb9cafbdb9f273133a16c2c07a7148ce",
-      "bytes": 23890
+      "sha256": "e36995fe7e882e449a3d1630c51eba2e9f78eb0f92d3539e4be02cdf72292cc6",
+      "bytes": 25329
     },
     {
       "path": "src/GpuSuite.Engine/Profiles/ProfilePackModels.cs",
@@ -1266,18 +1271,18 @@
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/CompletionDetector.cs",
-      "sha256": "9e08e64c8c82fd9f4d0be47a7562dad4baf931c4999913141438206a90bc4f7d",
-      "bytes": 20797
+      "sha256": "4ace160cd98e78d7ff27003ea22c2ccd01fb32f786ecffa17294106744726e32",
+      "bytes": 20857
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/RuntimeHealthMonitor.cs",
-      "sha256": "1e67059a814403ae6b74e2272e03df8b4c1134cb31b60fe5b8f32321f5056a5d",
-      "bytes": 18742
+      "sha256": "1b95887646d22c84da4932d98e5749abf6e87468f32d90d10cc4ab4a3483bd37",
+      "bytes": 18902
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/SceneRunner.cs",
-      "sha256": "a93c949c392e6ebef1eaaf8d113265910369613cabaef0af1dc931243fa00545",
-      "bytes": 76074
+      "sha256": "8d39710ccc4bf664bd1c6c466c0934a5db918bf68d896894c68d74a7f2520e8e",
+      "bytes": 79191
     },
     {
       "path": "src/GpuSuite.Engine/Scenes/SettingsNavigator.cs",
@@ -1306,8 +1311,8 @@
     },
     {
       "path": "src/GpuSuite.Engine/Vision/CaptureCardGrabber.cs",
-      "sha256": "4c8159c2bc759c90c1a528e0836db940681bd25a86372dcb37bc8db043d7bfc3",
-      "bytes": 14370
+      "sha256": "50908a4277ce81e08b30d7cda0b8f75ba56a8265853832f8d799f361712460c2",
+      "bytes": 14063
     },
     {
       "path": "src/GpuSuite.Engine/Vision/DesktopDetector.cs",
@@ -1316,18 +1321,18 @@
     },
     {
       "path": "src/GpuSuite.Engine/Vision/ScreenReader.cs",
-      "sha256": "5a8dc78acab5b6aeaffca280722923c25f9bd519632883187264bcf23c9c0f8b",
-      "bytes": 24323
+      "sha256": "469b11b3d345659d10af3aa16a6f5bf5a93f5da1cd6ce5216ed9fdcd71fc37ef",
+      "bytes": 27412
     },
     {
       "path": "src/GpuSuite.Load/ComputeSharpGpuLoad.cs",
-      "sha256": "11aec103ae8ec872a33535ae83d7c23d69afcbac6793e64b9dc8102bcd953d15",
-      "bytes": 11723
+      "sha256": "d3297548be1bbb06f05f640b38ef215f556d6ff801ef76b75033a830e8c987c5",
+      "bytes": 13806
     },
     {
       "path": "src/GpuSuite.Load/CoolerMath.cs",
-      "sha256": "73fb94883d76bce569d007a5949e18ef8846c98ac6ade94302860906b5612941",
-      "bytes": 2692
+      "sha256": "b307e87b63edf7a4b69e6a42e34351b464b339d86cc94e77d868b0682d261066",
+      "bytes": 4280
     },
     {
       "path": "src/GpuSuite.Load/CoolerResultQuality.cs",
@@ -1336,13 +1341,13 @@
     },
     {
       "path": "src/GpuSuite.Load/CoolerTestRunner.cs",
-      "sha256": "7880225d2b97db059e34d02faec5a4c89537d52e03c86667142bbd2ab50711c7",
-      "bytes": 16743
+      "sha256": "1135bf710c4f338b2bb8222b2ec62f72ff56952de0a9612adaee28b4fb4cf74e",
+      "bytes": 18228
     },
     {
       "path": "src/GpuSuite.Load/GpuSuite.Load.csproj",
-      "sha256": "a10170d09b022889e0b2894eb1c6d2683f9489d64996eba4c8082d5376ccb973",
-      "bytes": 788
+      "sha256": "fe8f28ed466ed6c39486678d09b5d8f5854107b42f075f098c5a2f8d70ca3b80",
+      "bytes": 875
     },
     {
       "path": "src/GpuSuite.Load/IGpuLoad.cs",
@@ -1351,13 +1356,13 @@
     },
     {
       "path": "src/GpuSuite.Load/NvidiaClockLock.cs",
-      "sha256": "59b1abf3abcd7c67ee64029f8cdd1e6138d577531f8d18bea191f68e8665378d",
-      "bytes": 1939
+      "sha256": "b102a610aeb5ae3cb239890fc8b5e49d15efe2937dcbcf765c77b9915c60204a",
+      "bytes": 1993
     },
     {
       "path": "src/GpuSuite.Load/PowerController.cs",
-      "sha256": "feba12591714c79a97648e8c2dff6d0f71a1ac3c87dff761b62b7a08770984d9",
-      "bytes": 5718
+      "sha256": "aa30870447ccaa1bc62b6f4ffb39d204ffb3fc12eb7fd43ac6b007ce0756001b",
+      "bytes": 7040
     },
     {
       "path": "src/GpuSuite.Measurement/Abstractions.cs",
@@ -1366,13 +1371,13 @@
     },
     {
       "path": "src/GpuSuite.Measurement/GpuSuite.Measurement.csproj",
-      "sha256": "47a3e8b4157692622ee0a96de0e941c0910ebab5d68176c97685c00ee086216d",
-      "bytes": 1013
+      "sha256": "e646b365f7eb58b3f30df542d450684f66889bd7b2552f32681e6bdfb92d2e6e",
+      "bytes": 771
     },
     {
       "path": "src/GpuSuite.Measurement/MeasurementFactory.cs",
-      "sha256": "80d2df248566519a9157a124c0c6c53a449f4f02f6cbb66f770751a39bad8a78",
-      "bytes": 25415
+      "sha256": "81d3731a1dd7f25549bcfa71a4453d3edd1382d327e0268cb47b9fdaf81cd5f5",
+      "bytes": 25917
     },
     {
       "path": "src/GpuSuite.Measurement/Monitoring/ChannelFreshness.cs",
@@ -1441,18 +1446,18 @@
     },
     {
       "path": "src/GpuSuite.Measurement/Real/LateRtssFrameProvider.cs",
-      "sha256": "60bf26f747630bd0aa26089da805c5bc84e0144c3cc3bc57deab39f1eff34390",
-      "bytes": 6564
+      "sha256": "75fbd37451325a15412821cec51eda0514c409fe148d90e838a4723829dd6f5a",
+      "bytes": 6945
     },
     {
       "path": "src/GpuSuite.Measurement/Real/LhmPowerProvider.cs",
-      "sha256": "183d825b0b03f68954b5cd0aac01cb8ab44b274b2faa7ff379d29e308736e90a",
-      "bytes": 4401
+      "sha256": "47eeadb5aa23b156cd5811eb06e180a298a32fe0517b972162469c7989368904",
+      "bytes": 4496
     },
     {
       "path": "src/GpuSuite.Measurement/Real/LhmTelemetryProvider.cs",
-      "sha256": "d37638fbba80e3d8b44487ca45bf4f62c3204226900968271dfab210c881ce34",
-      "bytes": 18657
+      "sha256": "4d7cba3ee0e9cadfddaabd90729279c4ffd77ffcbac3b9fca680b652741d9f73",
+      "bytes": 18900
     },
     {
       "path": "src/GpuSuite.Measurement/Real/Powenetics/PoweneticsProtocol.cs",
@@ -1461,8 +1466,8 @@
     },
     {
       "path": "src/GpuSuite.Measurement/Real/Powenetics/PoweneticsSerialClient.cs",
-      "sha256": "13afd14f9031b70c9a22236a7a04fddfff208c8434fca45b29a7468d454e8281",
-      "bytes": 5883
+      "sha256": "1262aac4a9628d1668ab5422caf46aa529f89599e56eca83688bdbef083b2610",
+      "bytes": 8130
     },
     {
       "path": "src/GpuSuite.Measurement/Real/PoweneticsPowerProvider.cs",
@@ -1471,13 +1476,13 @@
     },
     {
       "path": "src/GpuSuite.Measurement/Real/PresentMonFrameProvider.cs",
-      "sha256": "cea374bc62f5fd5b9756a1469dc8fe199fd589110f7ed569a5962a830b0138d8",
-      "bytes": 19040
+      "sha256": "333ac4ddd82e1e0e218382a9ad115ab649ad2f029e77068058348931c6c94a47",
+      "bytes": 20028
     },
     {
       "path": "src/GpuSuite.Measurement/Real/RtssFrameProvider.cs",
-      "sha256": "d0bb5662295525a36f3b610fbc18711c5c2413149b17e47e403e4335b3640330",
-      "bytes": 13047
+      "sha256": "b7b9473bad69b424dcebb6bbdcb707b278738cc6b1eb233079ed5155535ddf5f",
+      "bytes": 13522
     },
     {
       "path": "src/GpuSuite.Measurement/Real/RtssOsdWriter.cs",
@@ -1491,18 +1496,18 @@
     },
     {
       "path": "src/GpuSuite.Reporting/CoolerReportGenerator.cs",
-      "sha256": "419d5403fb4f506ec0de10d2b77b705c71ad7c0c80f3ae530dbae3752a5cf500",
-      "bytes": 11618
+      "sha256": "522a6c9d8472339832709428e3dfd275cff7bf5745ef78a38c27ec99d2ed8813",
+      "bytes": 11748
     },
     {
       "path": "src/GpuSuite.Reporting/GpuSuite.Reporting.csproj",
-      "sha256": "fdeb3d6aee50f47fe1443232af27ebc053caa32cc5af862dd39f21d74c4bfb8a",
-      "bytes": 469
+      "sha256": "969c115d2ba8fdb87bb6c35ac5f4dd2a120ac3013f15e5443fba89f67d39705c",
+      "bytes": 470
     },
     {
       "path": "src/GpuSuite.Reporting/HtmlReportGenerator.cs",
-      "sha256": "c95ca5fe1b39018e002fd6849452e7f035f408998837538f63e35b0e3a3f09c0",
-      "bytes": 31003
+      "sha256": "d3ae140e59682133664b26b3773b4ee050cec66afb750d7ae1b86dd85aaea33e",
+      "bytes": 31426
     },
     {
       "path": "src/GpuSuite.Reporting/SuiteComparison.cs",
@@ -1511,13 +1516,18 @@
     },
     {
       "path": "src/GpuSuite.Reporting/SvgCharts.cs",
-      "sha256": "9cfbfedf5ea84cd120d7d21137e9260be4a8151d9559c830281713c3d6ec3d01",
-      "bytes": 8832
+      "sha256": "2f6d5019ae70fb44ddcc50e15f756a6377cbec6b3e4f33e7d0d5a9b2e2887d2d",
+      "bytes": 10027
     },
     {
       "path": "tests/GpuSuite.Tests/AssemblyInfo.cs",
       "sha256": "80161f189f46e5f485049fe75f6f7afa2b3fecb3fffbc5d18bebb2ca98cf03d8",
       "bytes": 184
+    },
+    {
+      "path": "tests/GpuSuite.Tests/AuditFixRegressionTests.cs",
+      "sha256": "151027f4336e395cdc356817fa79284db3a17112af6c2bc1443a7e70136193d1",
+      "bytes": 20509
     },
     {
       "path": "tests/GpuSuite.Tests/AuthorStudioViewXamlTests.cs",
@@ -1526,8 +1536,8 @@
     },
     {
       "path": "tests/GpuSuite.Tests/CaptureCardSupportPolicyTests.cs",
-      "sha256": "b63f7cedf81f1b7c204353e07fffd52793a0399d8a0e865dabb547a708e7efa0",
-      "bytes": 7975
+      "sha256": "ba629a9a23f7bd732a53ad12b491d56ee35ed336c56a25391f11f1054e0a51c8",
+      "bytes": 7976
     },
     {
       "path": "tests/GpuSuite.Tests/DisclaimerServiceTests.cs",
@@ -1581,8 +1591,8 @@
     },
     {
       "path": "tests/GpuSuite.Tests/GpuSuite.Tests.csproj",
-      "sha256": "6d9b2d4f88137fb0fd0e17fc1e9368e12c1ce901eba1450081d39ad0067d9c58",
-      "bytes": 1630
+      "sha256": "bf603b2d495f4ad7e4e347f4acb26c21e7d8f705970c192dedbb3a287cf70b43",
+      "bytes": 1631
     },
     {
       "path": "tests/GpuSuite.Tests/MethodBlockRules.cs",
@@ -1596,8 +1606,8 @@
     },
     {
       "path": "tests/GpuSuite.Tests/MethodTextScrubberTests.cs",
-      "sha256": "18eb1d5de63e6d88b27bbf3bd932ab7fc74824354976febc9f1b8b9788e05fa1",
-      "bytes": 1962
+      "sha256": "55c247095bb2d80f4ea538be7e0e1933c32206d6e8f17e327596695e73f048f1",
+      "bytes": 1956
     },
     {
       "path": "tests/GpuSuite.Tests/MonitoringPoolTests.cs",
@@ -1626,8 +1636,8 @@
     },
     {
       "path": "tests/GpuSuite.Tests/SettingsVisionModelTests.cs",
-      "sha256": "51c0f1fdeec6d3649d7e0d17bf385a66c9a0466909c3597ddba7ef28f694c03c",
-      "bytes": 16064
+      "sha256": "09307799178e7d2708fe1f3e4f24e25057846b97f9b0da167bd7efb341b875a5",
+      "bytes": 16172
     },
     {
       "path": "tests/GpuSuite.Tests/SmokeFrameClassifierTests.cs",

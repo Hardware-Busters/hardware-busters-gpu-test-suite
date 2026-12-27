@@ -261,12 +261,41 @@ RESULT: FAIL — ViGEmBus is not installed, so a virtual gamepad cannot be creat
     /// </summary>
     private static async Task<int> LlmUpdate(ArgMap a)
     {
-        string model = a.Get("--model") ?? "qwen2.5:7b";
+        string model = (a.Get("--model") ?? "qwen2.5:7b").Trim();
         Console.WriteLine($"\nUpdating local LLM model '{model}' (ollama pull — fetches any newer layers; no-op if current)...\n");
-        int rc = await RunShellAsync($"ollama pull {model}");
+        int rc = await RunProcessStreamingAsync("ollama", ["pull", model]);
         if (rc == 0) { Console.WriteLine($"\nRESULT: PASS — '{model}' is up to date."); return 0; }
         Console.WriteLine($"\nRESULT: FAIL (exit {rc}) — is Ollama installed and running? Install it with: gpusuite doctor --fix");
         return 1;
+    }
+
+    /// <summary>Run an executable directly with ArgumentList (no cmd.exe / shell interpretation), streaming its output to the console.</summary>
+    private static async Task<int> RunProcessStreamingAsync(string fileName, IReadOnlyList<string> args)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(fileName)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            foreach (var arg in args) psi.ArgumentList.Add(arg);
+            using var p = System.Diagnostics.Process.Start(psi);
+            if (p is null) return -1;
+            p.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine("     " + e.Data); };
+            p.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine("     " + e.Data); };
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            await p.WaitForExitAsync();
+            return p.ExitCode;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("     error: " + ex.Message);
+            return -1;
+        }
     }
 
     /// <summary>Run a command line through the OS shell, streaming its output to the console. Used by
@@ -356,20 +385,26 @@ RESULT: FAIL — ViGEmBus is not installed, so a virtual gamepad cannot be creat
         int seconds = a.GetInt("--seconds") ?? 12;
 
         // Best-effort: start RTSS from the configured path if it isn't already up (mirrors the run path).
-        if (!string.IsNullOrWhiteSpace(cfg.RtssExePath) &&
-            System.Diagnostics.Process.GetProcessesByName("RTSS").Length == 0)
+        if (!string.IsNullOrWhiteSpace(cfg.RtssExePath))
         {
-            var rp = Environment.ExpandEnvironmentVariables(cfg.RtssExePath);
-            if (File.Exists(rp))
+            var rtssProcs = System.Diagnostics.Process.GetProcessesByName("RTSS");
+            bool rtssUp;
+            try { rtssUp = rtssProcs.Length > 0; }
+            finally { foreach (var p in rtssProcs) p.Dispose(); }
+            if (!rtssUp)
             {
-                try
+                var rp = Environment.ExpandEnvironmentVariables(cfg.RtssExePath);
+                if (File.Exists(rp))
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rp)
-                    { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Minimized, WorkingDirectory = Path.GetDirectoryName(rp) ?? "" });
-                    Console.WriteLine($"Launched RTSS from {rp}; giving it 2s to initialize...");
-                    System.Threading.Thread.Sleep(2000);
+                    try
+                    {
+                        using var started = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(rp)
+                        { UseShellExecute = true, WindowStyle = System.Diagnostics.ProcessWindowStyle.Minimized, WorkingDirectory = Path.GetDirectoryName(rp) ?? "" });
+                        Console.WriteLine($"Launched RTSS from {rp}; giving it 2s to initialize...");
+                        System.Threading.Thread.Sleep(2000);
+                    }
+                    catch (Exception ex) { Console.WriteLine("Could not launch RTSS: " + ex.Message); }
                 }
-                catch (Exception ex) { Console.WriteLine("Could not launch RTSS: " + ex.Message); }
             }
         }
 

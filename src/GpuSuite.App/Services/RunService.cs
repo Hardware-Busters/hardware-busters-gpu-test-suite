@@ -37,20 +37,25 @@ public sealed class RunService
     {
         var cfg = _ws.Config;
         int? previousRepeatsOverride = cfg.RepeatsOverride;
+        var previousVariantSelections = cfg.GameVariantSelections;
+        var originalRepeats = games.Select(g => (Game: g, g.Repeats)).ToList();
         cfg.RepeatsOverride = exactRepeatsOverride;
         // Per-game variant picks for THIS run (the Run tab's ticked boxes / a loaded plan). Refreshed on
         // every invocation — null clears any previous run's picks so they can't leak into the next sweep.
-        cfg.GameVariantSelections = variantSelections ?? new();
+        cfg.GameVariantSelections = variantSelections is null
+            ? new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+            : variantSelections.ToDictionary(kv => kv.Key, kv => new List<string>(kv.Value), StringComparer.OrdinalIgnoreCase);
         // The run-console "repeats" is a per-run BASELINE, not a hard override: take the MAX of it and each game's
         // own repeats, so a game configured for MORE (in its profile / Game detail) keeps its higher count while
         // every game still runs at least the baseline. The orchestrator additionally floors this at 3.
         if (exactRepeatsOverride is null && repeats > 0)
             foreach (var g in games) g.Repeats = Math.Max(repeats, g.Repeats);
 
-        Directory.CreateDirectory(cfg.ResultsRoot);
+        string resultsDir = _ws.ResultsDir;
+        Directory.CreateDirectory(resultsDir);
         string logPath = cfg.DebugFullRunLog
-            ? Path.Combine(cfg.ResultsRoot, "Logs", $"suite_full_{DateTime.Now:yyyyMMdd_HHmmss}.log")
-            : Path.Combine(cfg.ResultsRoot, $"suite_{DateTime.Now:yyyyMMdd_HHmmss}.log");
+            ? Path.Combine(resultsDir, "Logs", $"suite_full_{DateTime.Now:yyyyMMdd_HHmmss}.log")
+            : Path.Combine(resultsDir, $"suite_{DateTime.Now:yyyyMMdd_HHmmss}.log");
         using var log = new RunLogger(logPath, echoToConsole: false,
             minimumFileLevel: cfg.DebugFullRunLog ? LogLevel.Trace : LogLevel.Info);
         log.Info("Suite", cfg.DebugFullRunLog
@@ -85,12 +90,16 @@ public sealed class RunService
                 SceneNames = games.SelectMany(g => g.Scenes).GroupBy(s => s.Id).ToDictionary(gr => gr.Key, gr => gr.First().Name)
             };
             suite.System.SuiteVersion = GpuSuite.BuildInfo.Version;
-            var paths = new RunPaths(cfg.ResultsRoot, suite.GpuName);
+            var paths = new RunPaths(resultsDir, suite.GpuName);
             report.Save(paths.ReportPath, suite);
             return new RunOutcome(false, suite, paths.ReportPath, logPath);
         }
         finally
         {
+            if (cfg.CloseLaunchersWhenDone && !cfg.SimulateLaunch && !cfg.AttachToRunning)
+                try { GpuSuite.Engine.Launch.ScreenTidy.TidyAll(log); } catch { }
+            foreach (var (game, savedRepeats) in originalRepeats) game.Repeats = savedRepeats;
+            cfg.GameVariantSelections = previousVariantSelections;
             cfg.RepeatsOverride = previousRepeatsOverride;
             log.EntryLogged -= onLog;
         }

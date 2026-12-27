@@ -226,7 +226,7 @@ public sealed class RuntimeHealthMonitor
 
                 // power flatline — identical reading repeated (frozen PMD/sensor)
                 var pw = Safe(_power);
-                if (pw is double w && w > 0)
+                if (pw is double w && double.IsFinite(w) && w > 0)
                 {
                     if (lastPower is double lp && Math.Abs(w - lp) < 0.01)
                     {
@@ -236,6 +236,11 @@ public sealed class RuntimeHealthMonitor
                     }
                     else powerFlat = null;
                     lastPower = w;
+                }
+                else
+                {
+                    powerFlat = null;
+                    lastPower = null;
                 }
 
                 // benchmark timeout — the measured window ran far past its expected length

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Ports;
 using GpuSuite.Core.Config;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 using GpuSuite.Core.Remote;
 using GpuSuite.Core.Security;
 using GpuSuite.Engine.Automation;
@@ -106,14 +107,14 @@ public sealed class DoctorService
         var (code, outp, _) = await RunProcAsync("dotnet", "--list-runtimes", 8000, ct);
         if (code != 0)
             // The CLI itself is running on .NET, so the runtime IS present even if the `dotnet` launcher isn't on PATH.
-            return new(".NET 9 desktop runtime", DoctorStatus.Ok,
+            return new(".NET 10 desktop runtime", DoctorStatus.Ok,
                 "dotnet CLI not on PATH, but the suite is running — runtime present (likely self-contained or app-local).");
-        bool has9 = outp.Split('\n').Any(l => l.Contains("Microsoft.WindowsDesktop.App 9.", StringComparison.OrdinalIgnoreCase));
-        if (has9) return new(".NET 9 desktop runtime", DoctorStatus.Ok, "Microsoft.WindowsDesktop.App 9.x present.");
-        return new(".NET 9 desktop runtime", DoctorStatus.Ok,
-            "the suite is running, so a usable runtime is present; no standalone WindowsDesktop 9.x listed by `dotnet`.",
-            FixHint: "If deploying to a fresh machine, install the .NET 9 Desktop Runtime.",
-            FixCommand: "winget install --id Microsoft.DotNet.DesktopRuntime.9 -e --accept-source-agreements --accept-package-agreements");
+        bool has10 = outp.Split('\n').Any(l => l.Contains("Microsoft.WindowsDesktop.App 10.", StringComparison.OrdinalIgnoreCase));
+        if (has10) return new(".NET 10 desktop runtime", DoctorStatus.Ok, "Microsoft.WindowsDesktop.App 10.x present.");
+        return new(".NET 10 desktop runtime", DoctorStatus.Ok,
+            "the suite is running, so a usable runtime is present; no standalone WindowsDesktop 10.x listed by `dotnet`.",
+            FixHint: "If deploying to a fresh machine, install the .NET 10 Desktop Runtime.",
+            FixCommand: "winget install --id Microsoft.DotNet.DesktopRuntime.10 -e --accept-source-agreements --accept-package-agreements");
     }
 
     /// <summary>
@@ -178,7 +179,10 @@ public sealed class DoctorService
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "RivaTuner Statistics Server", "RTSS.exe"),
         };
         var found = candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && File.Exists(c));
-        bool running = Process.GetProcessesByName("RTSS").Length > 0;
+        var rtssProcs = Process.GetProcessesByName("RTSS");
+        bool running;
+        try { running = rtssProcs.Length > 0; }
+        finally { foreach (var p in rtssProcs) p.Dispose(); }
         bool configuredForLazyStart = configuredRtss.Length > 0 && File.Exists(configuredRtss);
         if (running || configuredForLazyStart)
             return new(DoctorComponents.Rtss, DoctorStatus.Ok,
@@ -456,28 +460,21 @@ public sealed class DoctorService
         return null;
     }
 
-    /// <summary>Run a process, capture output, bounded by <paramref name="timeoutMs"/>. Never throws —
+    /// <summary>Run a process, capture output concurrently, bounded by <paramref name="timeoutMs"/>. Never throws —
     /// a missing executable returns a negative code so callers treat it as "not installed".</summary>
     internal static async Task<(int code, string stdout, string stderr)> RunProcAsync(string file, string args, int timeoutMs, CancellationToken ct)
     {
         try
         {
-            var psi = new ProcessStartInfo(file, args)
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var p = Process.Start(psi);
-            if (p is null) return (-1, "", "failed to start");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeoutMs);
-            try { await p.WaitForExitAsync(cts.Token); }
-            catch (OperationCanceledException) { try { p.Kill(true); } catch { } return (-2, "", "timed out"); }
-            string so = await p.StandardOutput.ReadToEndAsync();
-            string se = await p.StandardError.ReadToEndAsync();
-            return (p.ExitCode, so, se);
+            var psi = new ProcessStartInfo(file, args);
+            var res = await BoundedProcess.RunAsync(psi, TimeSpan.FromMilliseconds(Math.Max(100, timeoutMs)), ct).ConfigureAwait(false);
+            if (!res.Started) return (-1, "", "failed to start");
+            if (res.TimedOut) return (-2, res.StandardOutput, "timed out");
+            return (res.ExitCode, res.StandardOutput, res.StandardError);
+        }
+        catch (OperationCanceledException)
+        {
+            return (-2, "", "timed out");
         }
         catch (Exception ex)
         {

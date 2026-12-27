@@ -23,7 +23,7 @@ The app generates self-contained HTML reports from run data. A measurement-free 
 
 ## Build
 
-On Windows with the .NET 9 SDK:
+On Windows with the .NET 10 SDK:
 
 ```powershell
 dotnet build GpuTestSuite.sln -c Release

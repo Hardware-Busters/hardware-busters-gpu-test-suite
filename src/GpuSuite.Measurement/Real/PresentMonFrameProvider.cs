@@ -1,4 +1,5 @@
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
@@ -16,6 +17,8 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
 {
     private readonly string _exePath;
     private static int _sessionSeq;   // monotonic suffix → a unique ETW session name per capture (never collides)
+    private static readonly object _activeSessionsLock = new();
+    private static readonly HashSet<string> _activeSessions = new(StringComparer.OrdinalIgnoreCase);
     public PresentMonFrameProvider(string exePath) => _exePath = exePath;
 
     public string Name => "PresentMon";
@@ -74,21 +77,48 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
         // forbids RTSS because the hook crashes the game, while name-targeted PresentMon captures it cleanly.
         foreach (var arg in BuildTargetArguments(target)) psi.ArgumentList.Add(arg);
 
-        var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start PresentMon.");
+        RegisterActiveSession(sessionName);
+        Process? proc = null;
+        try
+        {
+            proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start PresentMon.");
+        }
+        catch
+        {
+            UnregisterActiveSession(sessionName);
+            proc?.Dispose();
+            throw;
+        }
         string? startup = reclaimed.Count == 0
             ? null
             : "reclaimed stale ETW session(s): " + string.Join(", ", reclaimed);
         return Task.FromResult<ISampleSession<FrameSample>>(new Session(proc, sessionName, startup));
     }
 
+    private static void RegisterActiveSession(string name)
+    {
+        lock (_activeSessionsLock) _activeSessions.Add(name);
+    }
+
+    private static void UnregisterActiveSession(string name)
+    {
+        lock (_activeSessionsLock) _activeSessions.Remove(name);
+    }
+
+    private static HashSet<string> SnapshotActiveSessions()
+    {
+        lock (_activeSessionsLock) return new HashSet<string>(_activeSessions, StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static IReadOnlyList<string> FindStaleSuiteSessions(
-        string queryOutput, int currentPid, Func<int, bool> processExists)
+        string queryOutput, int currentPid, Func<int, bool> processExists, IReadOnlySet<string>? activeSessions = null)
     {
         var stale = new List<string>();
         foreach (string raw in queryOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
             string token = raw.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             if (!token.StartsWith("GpuSuite_", StringComparison.OrdinalIgnoreCase)) continue;
+            if (activeSessions is not null && activeSessions.Contains(token)) continue;
             var pieces = token.Split('_');
             if (pieces.Length != 3 || !int.TryParse(pieces[1], out int ownerPid) ||
                 !int.TryParse(pieces[2], out _)) continue;
@@ -101,16 +131,10 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
     {
         try
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "logman", Arguments = "query -ets", UseShellExecute = false,
-                CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
-            };
-            using var query = Process.Start(psi);
-            if (query is null) return Array.Empty<string>();
-            string output = query.StandardOutput.ReadToEnd();
-            query.WaitForExit(3000);
-            var stale = FindStaleSuiteSessions(output, Environment.ProcessId, ProcessExists);
+            var psi = new ProcessStartInfo { FileName = "logman", Arguments = "query -ets" };
+            var res = BoundedProcess.Run(psi, TimeSpan.FromSeconds(3));
+            if (!res.Started || res.TimedOut) return Array.Empty<string>();
+            var stale = FindStaleSuiteSessions(res.StandardOutput, Environment.ProcessId, ProcessExists, SnapshotActiveSessions());
             foreach (string name in stale) StopEtwSession(name);
             return stale;
         }
@@ -218,9 +242,9 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
 
                 var c = line.Split(',');
                 double t = Get(c, _iTime);
-                if (_timeIsMs && !double.IsNaN(t)) t /= 1000.0;   // TimeInMs -> seconds
+                if (_timeIsMs && double.IsFinite(t)) t /= 1000.0;   // TimeInMs -> seconds
                 double ft = Get(c, _iFrameTime);
-                if (ft <= 0 || double.IsNaN(ft)) continue;
+                if (!double.IsFinite(t) || !double.IsFinite(ft) || ft <= 0) continue;
                 var f = new FrameSample(t, ft)
                 {
                     DisplayedTimeMs = _iDisplayed >= 0 ? NGet(c, _iDisplayed) : null,
@@ -248,24 +272,25 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
             // Resolve columns by HEADER NAME, tolerating PresentMon 1.x and 2.x schemas:
             //   timestamp : TimeInSeconds (1.x, sec)        | TimeInMs (2.x, ms)
             //   frametime : FrameTime / msBetweenPresents   | MsBetweenPresents (2.x)
-            //   displayed : msUntilDisplayed/...DisplayChange | MsUntilDisplayed / MsBetweenDisplayChange
+            //   displayed : MsUntilDisplayed preferred over MsBetweenDisplayChange
             //   gpu busy  : GPUBusy / msGPUActive           | MsGPUBusy (2.x)
+            bool displayedExact = false;
             for (int i = 0; i < cols.Length; i++)
             {
                 var h = cols[i].Trim();
                 if (h.Equals("TimeInSeconds", StringComparison.OrdinalIgnoreCase)) { _iTime = i; _timeIsMs = false; }
                 else if (h.Equals("TimeInMs", StringComparison.OrdinalIgnoreCase)) { _iTime = i; _timeIsMs = true; }
                 else if (h.Equals("FrameTime", StringComparison.OrdinalIgnoreCase) || h.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase)) { if (_iFrameTime < 0) _iFrameTime = i; }
-                else if (h.Equals("msUntilDisplayed", StringComparison.OrdinalIgnoreCase) || h.Equals("MsUntilDisplayed", StringComparison.OrdinalIgnoreCase) ||
-                         h.Equals("msBetweenDisplayChange", StringComparison.OrdinalIgnoreCase) || h.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase)) { if (_iDisplayed < 0) _iDisplayed = i; }
+                else if (h.Equals("msUntilDisplayed", StringComparison.OrdinalIgnoreCase) || h.Equals("MsUntilDisplayed", StringComparison.OrdinalIgnoreCase)) { _iDisplayed = i; displayedExact = true; }
+                else if (h.Equals("msBetweenDisplayChange", StringComparison.OrdinalIgnoreCase) || h.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase)) { if (!displayedExact && _iDisplayed < 0) _iDisplayed = i; }
                 else if (h.Equals("GPUBusy", StringComparison.OrdinalIgnoreCase) || h.Equals("msGPUActive", StringComparison.OrdinalIgnoreCase) || h.Equals("MsGPUBusy", StringComparison.OrdinalIgnoreCase)) { if (_iGpu < 0) _iGpu = i; }
             }
         }
 
         private static double Get(string[] c, int i) =>
-            i >= 0 && i < c.Length && double.TryParse(c[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : double.NaN;
+            i >= 0 && i < c.Length && double.TryParse(c[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : double.NaN;
         private static double? NGet(string[] c, int i) =>
-            i >= 0 && i < c.Length && double.TryParse(c[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+            i >= 0 && i < c.Length && double.TryParse(c[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : null;
 
         // Killing the PresentMon process ORPHANS its realtime ETW session — the session is a kernel object
         // that outlives its creator process and keeps running with no consumer. Leaked sessions pile up across
@@ -306,12 +331,14 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
             }
             catch { }
             StopEtwSession(_sessionName);
+            UnregisterActiveSession(_sessionName);
             lock (_lock) return _frames.ToList();
         }
 
         public async ValueTask DisposeAsync()
         {
             await StopAsync().ConfigureAwait(false);
+            UnregisterActiveSession(_sessionName);
             try { _proc.Dispose(); } catch { }
         }
     }
@@ -321,10 +348,9 @@ public sealed class PresentMonFrameProvider : IFrameCaptureProvider
         if (string.IsNullOrEmpty(name)) return;
         try
         {
-            var psi = new ProcessStartInfo { FileName = "logman", UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            var psi = new ProcessStartInfo { FileName = "logman" };
             psi.ArgumentList.Add("stop"); psi.ArgumentList.Add(name); psi.ArgumentList.Add("-ets");
-            using var p = Process.Start(psi);
-            p?.WaitForExit(3000);
+            _ = BoundedProcess.Run(psi, TimeSpan.FromSeconds(3));
         }
         catch { /* best-effort: a leaked session is recoverable; never let cleanup throw */ }
     }

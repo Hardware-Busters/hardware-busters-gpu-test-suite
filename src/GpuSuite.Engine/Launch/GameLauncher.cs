@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using GpuSuite.Core.Diagnostics;
+using GpuSuite.Core.Io;
 using GpuSuite.Core.Models;
 using GpuSuite.Engine.Display;
 
@@ -164,7 +165,7 @@ public sealed class GameLauncher
 
         try
         {
-            Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
+            using var started = Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true });
             _log.Info("Launch", $"Requested {store} launch: {uri}{(string.IsNullOrWhiteSpace(spec.Arguments) ? "" : " args=" + spec.Arguments)}");
         }
         catch (Exception ex)
@@ -195,12 +196,19 @@ public sealed class GameLauncher
             var p = Process.Start(psi);
             _log.Info("Launch", $"Launched standalone '{spec.Target}' (pid={p?.Id.ToString() ?? "n/a"}).");
             // Some games relaunch into a child process; prefer the named capture process if it differs.
-            var pid = WaitForGameProcess(game.CaptureProcessName, game.StartupGraceSeconds) ?? p?.Id;
+            // Only fall back to the directly started PID if that process is still alive.
+            int? fallbackPid = null;
+            if (p is not null)
+            {
+                try { if (!p.HasExited) fallbackPid = p.Id; } catch { }
+            }
+            var pid = WaitForGameProcess(game.CaptureProcessName, game.StartupGraceSeconds)
+                ?? (p is not null && !SafeHasExited(p) ? p.Id : (int?)null);
             if (pid is null)
             {
-                _log.Warn("Launch", $"Standalone '{spec.Target}' produced no process (capture '{game.CaptureProcessName}' absent) — launch failed.");
+                _log.Warn("Launch", $"Standalone '{spec.Target}' produced no live process (capture '{game.CaptureProcessName}' absent; launched pid {fallbackPid?.ToString() ?? "exited"}) — launch failed.");
                 try { p?.Dispose(); } catch { }
-                return LaunchFallback("standalone process did not appear");
+                return LaunchFallback("standalone process did not appear or exited immediately");
             }
             return new LaunchResult { Launched = true, Simulated = false, Pid = pid, Process = p, Detail = "standalone" };
         }
@@ -233,7 +241,7 @@ public sealed class GameLauncher
         ClearStaleXboxLaunchState(game);
         try
         {
-            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"shell:AppsFolder\\{aumid}", UseShellExecute = true });
+            using var started = Process.Start(new ProcessStartInfo { FileName = "explorer.exe", Arguments = $"shell:AppsFolder\\{aumid}", UseShellExecute = true });
             _log.Info("Launch", $"Requested Xbox/MS Store launch via shell AUMID: {aumid}");
         }
         catch (Exception ex)
@@ -275,21 +283,19 @@ public sealed class GameLauncher
         }
         try
         {
-            var psi = new ProcessStartInfo("powershell.exe")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
+            var psi = new ProcessStartInfo("powershell.exe");
             psi.ArgumentList.Add("-NoProfile");
             psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-WindowStyle");
+            psi.ArgumentList.Add("Hidden");
             psi.ArgumentList.Add("-Command");
             psi.ArgumentList.Add("Restart-Service -Name GamingServices,GamingServicesNet -Force -ErrorAction Stop");
-            using var restart = Process.Start(psi);
-            if (restart is null || !restart.WaitForExit(20000) || restart.ExitCode != 0)
+            var res = BoundedProcess.Run(psi, TimeSpan.FromSeconds(20));
+            if (!res.Started || res.TimedOut || res.ExitCode != 0)
             {
-                string detail = restart is null ? "process did not start" : restart.StandardError.ReadToEnd().Trim();
+                string detail = !res.Started ? "process did not start"
+                    : res.TimedOut ? "service restart timed out after 20s"
+                    : res.StandardError.Trim();
                 _log.Warn("Launch", "Xbox pre-launch: stale crash UI was cleared, but Gaming Services restart failed: " + detail);
             }
             else
@@ -323,7 +329,7 @@ public sealed class GameLauncher
         try
         {
             var args = $"-applaunch {spec.GameId} {spec.Arguments}".Trim();
-            Process.Start(new ProcessStartInfo { FileName = steamExe, Arguments = args, UseShellExecute = false });
+            using var started = Process.Start(new ProcessStartInfo { FileName = steamExe, Arguments = args, UseShellExecute = false });
             _log.Info("Launch", $"Requested Steam -applaunch: {steamExe} {args}");
             return WaitAndResolve(game, $"Steam -applaunch {spec.GameId} (args: {spec.Arguments})");
         }
@@ -397,10 +403,11 @@ public sealed class GameLauncher
         while (DateTime.UtcNow < deadline)
         {
             GpuSuite.Core.RunHeartbeat.Ping();
-            Process? selector = null;
+            Process[]? selectors = null;
             try
             {
-                selector = Process.GetProcessesByName("VROriginSelector")
+                selectors = Process.GetProcessesByName("VROriginSelector");
+                var selector = selectors
                     .OrderByDescending(p => { try { return p.StartTime; } catch { return DateTime.MinValue; } })
                     .FirstOrDefault();
                 if (selector is null) { Thread.Sleep(250); continue; }
@@ -433,7 +440,11 @@ public sealed class GameLauncher
                 _log.Warn("Launch", "F1 25 mode-selector automation issue: " + ex.Message);
                 return;
             }
-            finally { selector?.Dispose(); }
+            finally
+            {
+                if (selectors is not null)
+                    foreach (var p in selectors) { try { p.Dispose(); } catch { } }
+            }
         }
         _log.Warn("Launch", "F1 25 mode selector did not appear within 30s; continuing in case EA bypassed it.");
     }
@@ -667,7 +678,8 @@ public sealed class GameLauncher
             if (new FileInfo(path).Length == 0)
                 return ResolutionApplyResult.Fail($"config file is empty (0 bytes): {path} — launch the game once and Apply a video setting to regenerate it, or set resolutionApply.templateFilePath");
 
-            var text = File.ReadAllText(path);
+            var originalText = File.ReadAllText(path);
+            var text = originalText;
             int matches = 0;
             foreach (var edit in m.Edits)
             {
@@ -682,7 +694,7 @@ public sealed class GameLauncher
             if (m.Edits.Count > 0 && matches == 0)
                 return ResolutionApplyResult.Fail($"no resolution pattern matched in {path} (settings format changed?) — resolution NOT applied");
 
-            File.WriteAllText(path, text);
+            WriteAllTextAtomic(path, text);
             var readBack = File.ReadAllText(path);
             if (!string.Equals(readBack, text, StringComparison.Ordinal))
                 return ResolutionApplyResult.Fail($"config file read-back mismatch after writing {path}");
@@ -692,7 +704,11 @@ public sealed class GameLauncher
             // the DESKTOP resolution regardless of the config's window size. Switch the desktop to the target
             // so the fill = the target = a genuine sub-native render (see ResolutionApplyMethod.SwitchDesktopMode).
             if (m.SwitchDesktopMode && !SwitchDesktopMode(res, out var switchError))
-                return ResolutionApplyResult.Fail($"config edits applied but {switchError}");
+            {
+                try { WriteAllTextAtomic(path, originalText); }
+                catch (Exception rbEx) { _log.Warn("Resolution", $"Could not roll back {path} after failed desktop switch: {rbEx.Message}"); }
+                return ResolutionApplyResult.Fail($"config edits rolled back because {switchError}");
+            }
 
             return ResolutionApplyResult.Pass(matches > 0, $"{matches} match(es)");
         }
@@ -1012,23 +1028,35 @@ public sealed class GameLauncher
 
             var text = File.ReadAllText(path);
             int matches = 0;
+            var matchedEdits = new HashSet<ConfigEdit>();
             foreach (var edit in s.Apply.Edits)
             {
                 var repl = Expand(edit);
                 int n = Regex.Matches(text, edit.Pattern).Count;
                 matches += n;
-                if (n > 0) text = Regex.Replace(text, edit.Pattern, repl);
+                if (n > 0)
+                {
+                    matchedEdits.Add(edit);
+                    text = Regex.Replace(text, edit.Pattern, repl);
+                }
             }
             if (matches == 0) return (false, "no pattern matched (settings format changed?) — NOT applied");
 
-            File.WriteAllText(path, text);
+            WriteAllTextAtomic(path, text);
 
-            // Verify: each edit must now be idempotent (re-applying changes nothing ⇒ the token landed).
+            // Verify: each matched edit must still match and be idempotent (re-applying changes nothing ⇒
+            // the token landed without corrupting the pattern).
             var after = File.ReadAllText(path);
             foreach (var edit in s.Apply.Edits)
             {
                 var repl = Expand(edit);
-                if (Regex.Matches(after, edit.Pattern).Count == 0) continue;  // field absent for this build — tolerated
+                int afterMatches = Regex.Matches(after, edit.Pattern).Count;
+                if (afterMatches == 0)
+                {
+                    if (matchedEdits.Contains(edit))
+                        return (false, $"verify failed — pattern /{edit.Pattern}/ no longer matched after applying '{value}'");
+                    continue;  // field absent in this game build — tolerated
+                }
                 if (Regex.Replace(after, edit.Pattern, repl) != after)
                     return (false, $"verify failed — value '{value}' did not land for pattern /{edit.Pattern}/");
             }
@@ -1136,12 +1164,34 @@ public sealed class GameLauncher
                 if (isEa)
                     foreach (var acName in new[] { "EAAntiCheat.GameService", "EAAntiCheat.GameServiceLauncher" })
                         foreach (var ac in Process.GetProcessesByName(acName))
-                            try { ac.Kill(true); } catch { }
+                            try { using (ac) ac.Kill(true); } catch { }
                 _log.Info("Launch", $"Pre-launch: killed {killed} stale '{baseName}' instance(s){(isEa ? " + EA AntiCheat" : "")} ({why}).");
                 System.Threading.Thread.Sleep(3000); // let the launcher notice the exit + release any "already running" lock
             }
         }
         catch (Exception ex) { _log.Warn("Launch", "Pre-launch stale-instance cleanup issue: " + ex.Message); }
+    }
+
+    private static bool SafeHasExited(Process p)
+    {
+        try { return p.HasExited; } catch { return true; }
+    }
+
+    private static void WriteAllTextAtomic(string path, string content)
+    {
+        string full = Path.GetFullPath(path);
+        string dir = Path.GetDirectoryName(full)!;
+        Directory.CreateDirectory(dir);
+        string tmp = Path.Combine(dir, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(tmp, content);
+            File.Move(tmp, full, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } }
+        }
     }
 
     public void Cleanup(GameProfile game, LaunchResult launch)
@@ -1155,11 +1205,18 @@ public sealed class GameLauncher
         }
         try
         {
-            if (launch.Process is { HasExited: false } p) { p.Kill(true); _log.Info("Cleanup", $"Terminated pid {p.Id}."); }
+            if (launch.Process is not null)
+            {
+                try
+                {
+                    if (!launch.Process.HasExited) { launch.Process.Kill(true); _log.Info("Cleanup", $"Terminated pid {launch.Process.Id}."); }
+                }
+                finally { try { launch.Process.Dispose(); } catch { } }
+            }
             var baseName = Path.GetFileNameWithoutExtension(game.CaptureProcessName);
             if (!string.IsNullOrEmpty(baseName))
                 foreach (var stray in Process.GetProcessesByName(baseName))
-                    try { stray.Kill(true); _log.Trace("Cleanup", $"Killed {baseName} pid {stray.Id}."); } catch { }
+                    try { using (stray) { stray.Kill(true); _log.Trace("Cleanup", $"Killed {baseName} pid {stray.Id}."); } } catch { }
 
             // EA games run behind EA AntiCheat. If the game is killed (e.g. between repeats) while the AntiCheat
             // services are mid-init, EA Desktop is left believing the title is "already running" and REFUSES the
@@ -1170,7 +1227,7 @@ public sealed class GameLauncher
             if (store.Equals("EA", StringComparison.OrdinalIgnoreCase) || store.Equals("Origin", StringComparison.OrdinalIgnoreCase))
                 foreach (var acName in new[] { "EAAntiCheat.GameService", "EAAntiCheat.GameServiceLauncher" })
                     foreach (var ac in Process.GetProcessesByName(acName))
-                        try { ac.Kill(true); _log.Trace("Cleanup", $"Killed {acName} pid {ac.Id} (clear EA 'already running' lock)."); } catch { }
+                        try { using (ac) { ac.Kill(true); _log.Trace("Cleanup", $"Killed {acName} pid {ac.Id} (clear EA 'already running' lock)."); } } catch { }
 
             // Dismiss any crash dialog the game left up (e.g. Forza's "Video Card Crash FHC00" Exit box, WER)
             // so it doesn't pollute the screen / steal foreground for the rest of the run. Launcher windows are

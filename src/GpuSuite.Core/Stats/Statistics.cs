@@ -18,11 +18,16 @@ public static class Statistics
     public static FrameStats ComputeFrameStats(IReadOnlyList<FrameSample> frames,
         double artifactFloorMs = 100.0, double artifactMedianRatio = 20.0, double artifactMaxFraction = 0.005)
     {
-        var stats = new FrameStats { FrameCount = frames.Count };
-        if (frames.Count == 0) return stats;
+        var validList = new List<double>(frames.Count);
+        for (int i = 0; i < frames.Count; i++)
+        {
+            double v = frames[i].FrameTimeMs;
+            if (double.IsFinite(v) && v > 0) validList.Add(v);
+        }
+        var stats = new FrameStats { FrameCount = validList.Count };
+        if (validList.Count == 0) return stats;
 
-        var ft = new double[frames.Count];
-        for (int i = 0; i < frames.Count; i++) ft[i] = frames[i].FrameTimeMs;
+        var ft = validList.ToArray();
 
         // Window length is computed over ALL frames so capture-duration validation is never softened
         // by the artifact rejection below.
@@ -236,28 +241,28 @@ public static class Statistics
     public static double? Avg(IEnumerable<double?> values)
     {
         double sum = 0; int n = 0;
-        foreach (var v in values) if (v is double d && !double.IsNaN(d)) { sum += d; n++; }
+        foreach (var v in values) if (v is double d && double.IsFinite(d)) { sum += d; n++; }
         return n > 0 ? sum / n : null;
     }
 
     public static double? Max(IEnumerable<double?> values)
     {
         double? best = null;
-        foreach (var v in values) if (v is double d && !double.IsNaN(d) && (best is null || d > best)) best = d;
+        foreach (var v in values) if (v is double d && double.IsFinite(d) && (best is null || d > best)) best = d;
         return best;
     }
 
     public static double? Min(IEnumerable<double?> values)
     {
         double? best = null;
-        foreach (var v in values) if (v is double d && !double.IsNaN(d) && (best is null || d < best)) best = d;
+        foreach (var v in values) if (v is double d && double.IsFinite(d) && (best is null || d < best)) best = d;
         return best;
     }
 
     /// <summary>Population standard deviation of non-null values.</summary>
     public static double? StdDev(IEnumerable<double?> values)
     {
-        var list = values.Where(v => v is double d && !double.IsNaN(d)).Select(v => v!.Value).ToList();
+        var list = values.Where(v => v is double d && double.IsFinite(d)).Select(v => v!.Value).ToList();
         if (list.Count == 0) return null;
         double mean = list.Average();
         double sumSq = list.Sum(v => (v - mean) * (v - mean));
@@ -268,7 +273,7 @@ public static class Statistics
     /// Null when fewer than 2 samples (stability unknown, never reported as 0% stable).</summary>
     public static double? CoefficientOfVariationPct(IEnumerable<double> values)
     {
-        var list = values.Where(v => !double.IsNaN(v)).ToList();
+        var list = values.Where(double.IsFinite).ToList();
         if (list.Count < 2) return null;
         double mean = list.Average();
         if (Math.Abs(mean) < 1e-9) return null;

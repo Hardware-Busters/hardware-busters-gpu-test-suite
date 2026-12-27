@@ -298,6 +298,8 @@ public partial class RunViewModel : ObservableObject
         PlanNames.Clear();
         foreach (var p in RunPlanFile.Load(PlansPath).Plans)
             PlanNames.Add(p.Name);
+        LoadPlanCommand.NotifyCanExecuteChanged();
+        DeletePlanCommand.NotifyCanExecuteChanged();
     }
 
     private void UpdateSelection()
@@ -454,7 +456,9 @@ public partial class RunViewModel : ObservableObject
         StatusText = $"Plan '{plan.Name}' saved ({plan.Games.Count} game(s), {plan.Resolutions.Count} resolution(s)).";
     }
 
-    private bool CanLoadPlan() => RunPlanFile.Load(PlansPath).Find(PlanName ?? "") is not null;
+    private bool CanLoadPlan() =>
+        !string.IsNullOrWhiteSpace(PlanName) &&
+        PlanNames.Any(n => string.Equals(n, PlanName.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Apply a saved plan to the checkboxes: its games + variant picks + resolution subset.</summary>
     [RelayCommand(CanExecute = nameof(CanLoadPlan))]
@@ -549,8 +553,9 @@ public partial class RunViewModel : ObservableObject
         _runStartedUtc = DateTime.UtcNow;
         _lastProgress = null;
         StatusText = "Running…";
-        _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
+        var runCts = new CancellationTokenSource();
+        _cts = runCts;
+        var ct = runCts.Token;
         var dispatcher = Application.Current.Dispatcher;
         StartLiveTimer(dispatcher);
         PhysicalInputGuard? inputGuard = null;
@@ -578,7 +583,7 @@ public partial class RunViewModel : ObservableObject
                 int lastResortHangMs = hangMs > 0 ? hangMs * 3 : 0;
                 RunHeartbeat.Begin();
                 inputGuard = await Task.Run(() => PhysicalInputGuard.Arm(
-                    onAbort: () => _cts?.Cancel(),
+                    onAbort: () => { try { runCts.Cancel(); } catch (ObjectDisposedException) { } },
                     log: message => dispatcher.BeginInvoke(() =>
                     {
                         Log.Add($"{DateTime.Now:HH:mm:ss} [InputLock] {message}");
@@ -777,7 +782,7 @@ public partial class RunViewModel : ObservableObject
     private void OpenReport()
     {
         if (!string.IsNullOrEmpty(ReportPath) && File.Exists(ReportPath))
-            Process.Start(new ProcessStartInfo(ReportPath) { UseShellExecute = true });
+            using (Process.Start(new ProcessStartInfo(ReportPath) { UseShellExecute = true })) { }
     }
 
     // ---- Pre-flight readiness ----

@@ -21,7 +21,10 @@ public sealed class HtmlReportGenerator
     private static string F(double? v, string fmt = "0.0", string dash = "—") => v is double d ? d.ToString(fmt, Inv) : dash;
 
     private static bool IsHardwarePower(SceneResolutionAggregate a) =>
-        a.PowerMeasurement?.Kind is PowerMeasurementKind.PoweneticsDirect or PowerMeasurementKind.GpuReportedTelemetry;
+        a.PowerMeasurement is { LegacyInferred: false, Kind: PowerMeasurementKind.PoweneticsDirect or PowerMeasurementKind.GpuReportedTelemetry };
+
+    private static bool IsHardwarePower(PowerMeasurementMetadata? m) =>
+        m is { LegacyInferred: false, Kind: PowerMeasurementKind.PoweneticsDirect or PowerMeasurementKind.GpuReportedTelemetry };
 
     public void Save(string path, SuiteResult suite)
     {
@@ -136,9 +139,10 @@ public sealed class HtmlReportGenerator
                 sb.Append($"<td style=\"color:#9aa7b4\">{(string.IsNullOrWhiteSpace(o.AdvisoryCause) ? "—" : SvgCharts.Esc(o.AdvisoryCause) + (string.IsNullOrWhiteSpace(o.AdvisoryConfidence) ? "" : $" <em>[{SvgCharts.Esc(o.AdvisoryConfidence!)}]</em>"))}</td>");
             sb.Append("</tr>");
         }
+        sb.Append("</tbody></table>");
         if (anyAdvisory)
             sb.Append("<p style=\"margin:.4rem 0;color:#7f8c99;font-size:.85em\">Custom AI (advisory): an AI hypothesis for human review — it does not change the deterministic failure class/reason.</p>");
-        sb.Append("</tbody></table></section>");
+        sb.Append("</section>");
     }
 
     private static string ClassLabel(FailureClass c) => c switch
@@ -212,7 +216,7 @@ public sealed class HtmlReportGenerator
                             : "<span class=\"fg-on\">ON ⚠</span>";
                     sb.Append($"<tr><td class=\"ml\">{SvgCharts.Esc(VariantLabel(a))}{(isBase ? " <strong>(baseline)</strong>" : "")}</td>");
                     sb.Append($"<td>{F(a.AvgFps)}</td><td class=\"{deltaCls}\">{SvgCharts.Esc(deltaCell)}</td><td>{F(a.P1LowFps)}</td>");
-                    sb.Append($"<td>{(compatiblePower ? F(a.AvgGpuPowerW, "0") : "—")}<br/><small>{SvgCharts.Esc(PowerProvenance.Label(a.PowerMeasurement))}</small></td><td>{(displayEfficiency ? F(a.FpsPerWatt, "0.000") : "—")}</td>");
+                    sb.Append($"<td>{(compatiblePower && IsHardwarePower(a) ? F(a.AvgGpuPowerW, "0") : "—")}<br/><small>{SvgCharts.Esc(PowerProvenance.Label(a.PowerMeasurement))}</small></td><td>{(displayEfficiency ? F(a.FpsPerWatt, "0.000") : "—")}</td>");
                     sb.Append($"<td>{fgCell}</td><td>{a.ValidRuns}/{a.TotalRuns}</td></tr>");
                 }
                 sb.Append("</tbody></table>");
@@ -255,7 +259,10 @@ public sealed class HtmlReportGenerator
         var fpsBars = aggs.Select((a, i) => new SvgCharts.Bar(
             a.ResolutionName, a.AvgFps, $"{F(a.AvgFps)} (1% {F(a.P1LowFps)})", SvgCharts.ColorFor(i))).ToList();
         var pwrBars = aggs.Select((a, i) => new SvgCharts.Bar(
-            a.ResolutionName, a.AvgGpuPowerW ?? 0, F(a.AvgGpuPowerW, "0"), SvgCharts.ColorFor(i))).ToList();
+            a.ResolutionName,
+            IsHardwarePower(a) ? (a.AvgGpuPowerW ?? 0) : 0,
+            IsHardwarePower(a) ? F(a.AvgGpuPowerW, "0") : "—",
+            SvgCharts.ColorFor(i))).ToList();
 
         sb.Append("<div class=\"charts\">");
         sb.Append($"<figure><figcaption>Average FPS by resolution (1% low in parentheses)</figcaption>{SvgCharts.HBars(fpsBars, unit: " fps")}</figure>");
@@ -298,7 +305,7 @@ public sealed class HtmlReportGenerator
                 string motion = r.MeasuredMotion is { } m
                     ? $"{m.MeanScore:0.00}/{m.MinScore:0.00} ×{m.Probes}{(m.BelowFloor > 0 ? $" ({m.BelowFloor} low)" : "")}"
                     : "—";
-                sb.Append($"<tr class=\"v-{r.Verdict.ToString().ToLowerInvariant()}\"><td>{SvgCharts.Esc(a.ResolutionName)}</td><td>{r.RepeatIndex}</td><td>{F(r.Frames.AvgFps)}{(r.FrameGenActive == true ? "<sup class=\"fg-on\" title=\"Frame generation ON: this fps counts generated presents, not rendered frames.\">FG</sup>" : "")}</td><td>{F(r.Frames.P1LowFps)}</td><td>{F(r.Power.AvgGpuPowerW, "0")}<br/><small>{SvgCharts.Esc(PowerProvenance.Label(r.Power.Measurement))}</small></td><td>{SvgCharts.Esc(motion)}</td><td>{SvgCharts.Esc(r.CompletionMode ?? "—")}</td><td>{F(r.GameReportedFps)}</td><td>{r.Verdict}</td><td class=\"issues\">{SvgCharts.Esc(string.Join("; ", r.ValidationIssues))}</td></tr>");
+                sb.Append($"<tr class=\"v-{r.Verdict.ToString().ToLowerInvariant()}\"><td>{SvgCharts.Esc(a.ResolutionName)}</td><td>{r.RepeatIndex}</td><td>{F(r.Frames.AvgFps)}{(r.FrameGenActive == true ? "<sup class=\"fg-on\" title=\"Frame generation ON: this fps counts generated presents, not rendered frames.\">FG</sup>" : "")}</td><td>{F(r.Frames.P1LowFps)}</td><td>{(IsHardwarePower(r.Power.Measurement) ? F(r.Power.AvgGpuPowerW, "0") : "—")}<br/><small>{SvgCharts.Esc(PowerProvenance.Label(r.Power.Measurement))}</small></td><td>{SvgCharts.Esc(motion)}</td><td>{SvgCharts.Esc(r.CompletionMode ?? "—")}</td><td>{F(r.GameReportedFps)}</td><td>{r.Verdict}</td><td class=\"issues\">{SvgCharts.Esc(string.Join("; ", r.ValidationIssues))}</td></tr>");
             }
         sb.Append("</tbody></table></details>");
 

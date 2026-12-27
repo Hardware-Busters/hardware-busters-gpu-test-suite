@@ -33,7 +33,7 @@ public sealed class CoolerService
         Action<string> onLog, CancellationToken ct)
     {
         var cfg = _ws.Config;
-        Directory.CreateDirectory(cfg.ResultsRoot);
+        Directory.CreateDirectory(_ws.ResultsDir);
 
         using var factory = new MeasurementFactory(cfg);
         foreach (var line in factory.ProbeAll()) onLog(line);
@@ -51,85 +51,93 @@ public sealed class CoolerService
 
         // Provider teardown is best-effort. A serial/device disposal failure must not turn an already
         // completed sweep with saved reports into a UI failure.
-        var powerSession = await power.StartAsync(cfg.PowerLogIntervalMs, new WorkloadHint(), ct);
-        var telSession = await telemetry.StartAsync(Math.Max(100, cfg.TelemetryIntervalMs), new WorkloadHint(), ct);
+        ISampleSession<PowerSample>? powerSession = null;
+        ISampleSession<TelemetrySample>? telSession = null;
         try
         {
+            powerSession = await power.StartAsync(cfg.PowerLogIntervalMs, new WorkloadHint(), ct);
+            telSession = await telemetry.StartAsync(Math.Max(100, cfg.TelemetryIntervalMs), new WorkloadHint(), ct);
 
-        ComputeSharpGpuLoad load;
-        try { load = new ComputeSharpGpuLoad(pref, lockClock); }
-        catch (Exception ex) { return new CoolerOutcome(false, null, "", "", "No D3D12 device: " + ex.Message); }
-        string gpuName = load.GpuName;
-        onLog($"Load device: {gpuName}");
-
-        GpuFanController? fan = null;
-        if (!manualFan)
-        {
-            fan = new GpuFanController(pref);
-            if (!fan.CanControl)
+            ComputeSharpGpuLoad load;
+            try { load = new ComputeSharpGpuLoad(pref, lockClock); }
+            catch (Exception ex) { return new CoolerOutcome(false, null, "", "", "No D3D12 device: " + ex.Message); }
+            using (load)
             {
-                string reason = fan.Diagnostics;
-                fan.Dispose();
-                return new CoolerOutcome(false, null, "", "",
-                    "Automatic fan control is unavailable: " + reason + " Enable Manual fan only with an operator holding calibrated speeds.");
+                string gpuName = load.GpuName;
+                onLog($"Load device: {gpuName}");
+
+                GpuFanController? fan = null;
+                if (!manualFan)
+                {
+                    fan = new GpuFanController(pref);
+                    if (!fan.CanControl)
+                    {
+                        string reason = fan.Diagnostics;
+                        fan.Dispose();
+                        return new CoolerOutcome(false, null, "", "",
+                            "Automatic fan control is unavailable: " + reason + " Enable Manual fan only with an operator holding calibrated speeds.");
+                    }
+                    onLog($"Fan control interface found ({fan.Vendor}); verifying a real response at 60%...");
+                    bool fanVerified = fan.TrySetPercentVerified(60, TimeSpan.FromSeconds(8), out string evidence);
+                    fan.ResetAuto();
+                    if (!fanVerified)
+                    {
+                        fan.Dispose();
+                        return new CoolerOutcome(false, null, "", "",
+                            "Automatic fan command was ignored: " + evidence + ". Use Administrator/vendor fan control or a supervised manual-fan run.");
+                    }
+                    onLog("Fan control verified — " + evidence);
+                }
+                else onLog("Fan control: MANUAL — hold each calibrated fan speed yourself.");
+
+                CoolerSweepResult result;
+                try
+                {
+                    load.Start();
+                    if (lockClock is int lc)
+                        onLog(load.ClockLocked ? $"Clock locked at {lc} MHz." : $"Clock lock FAILED ({lc} MHz) — needs Administrator + NVIDIA.");
+
+                    var readWatts = PowerController.CreateFreshPowerReader(powerSession);
+                    var runner = new CoolerTestRunner(load, readWatts, () => telSession.Latest, fan, onLog);
+
+                    double lastPrint = -100;
+                    void OnTick(PowerTick t)
+                    {
+                        if (t.ElapsedSec < lastPrint) lastPrint = -100;
+                        if (t.ElapsedSec - lastPrint < 8) return;
+                        lastPrint = t.ElapsedSec;
+                        var tel = telSession.Latest;
+                        onLog($"   t={t.ElapsedSec,4:0}s  target={t.TargetW:0}W  power={(t.Watts?.ToString("0") ?? "—")}W  " +
+                              $"gpu={(tel?.GpuTempC?.ToString("0") ?? "—")}C");
+                    }
+
+                    result = await runner.RunAsync(opt, OnTick, ct);
+                }
+                finally { load.Stop(); fan?.Dispose(); }
+
+                result.PowerSource = power.Name;
+                if (string.IsNullOrWhiteSpace(result.Vendor) || result.Vendor == "Unknown")
+                    result.Vendor = InferVendor(gpuName);
+
+                string jsonPath = Path.Combine(_ws.ResultsDir, $"cooler_{Sanitize(gpuName)}_{DateTime.Now:yyyyMMdd_HHmmss}.json");
+                Json.Save(jsonPath, result);
+                string htmlPath = Path.ChangeExtension(jsonPath, ".html");
+                new CoolerReportGenerator().Save(htmlPath, result);
+                onLog($"Saved → {jsonPath}");
+                onLog($"Report → {htmlPath}");
+
+                var quality = CoolerResultQualityEvaluator.Evaluate(opt, result, ct.IsCancellationRequested, manualFan);
+                foreach (string warning in quality.Warnings) onLog("! " + warning);
+
+                return new CoolerOutcome(
+                    ct.IsCancellationRequested, result, jsonPath, htmlPath,
+                    Warnings: quality.Warnings, IsComplete: quality.IsComplete);
             }
-            onLog($"Fan control interface found ({fan.Vendor}); verifying a real response at 60%...");
-            bool fanVerified = fan.TrySetPercentVerified(60, TimeSpan.FromSeconds(8), out string evidence);
-            fan.ResetAuto();
-            if (!fanVerified)
-            {
-                fan.Dispose();
-                return new CoolerOutcome(false, null, "", "",
-                    "Automatic fan command was ignored: " + evidence + ". Use Administrator/vendor fan control or a supervised manual-fan run.");
-            }
-            onLog("Fan control verified — " + evidence);
-        }
-        else onLog("Fan control: MANUAL — hold each calibrated fan speed yourself.");
-
-        load.Start();
-        if (lockClock is int lc)
-            onLog(load.ClockLocked ? $"Clock locked at {lc} MHz." : $"Clock lock FAILED ({lc} MHz) — needs Administrator + NVIDIA.");
-
-        Func<double?> readWatts = () => powerSession.Latest?.GpuTotalW ?? telSession.Latest?.GpuBoardPowerW;
-        var runner = new CoolerTestRunner(load, readWatts, () => telSession.Latest, fan, onLog);
-
-        double lastPrint = -100;
-        void OnTick(PowerTick t)
-        {
-            if (t.ElapsedSec < lastPrint) lastPrint = -100;
-            if (t.ElapsedSec - lastPrint < 8) return;
-            lastPrint = t.ElapsedSec;
-            var tel = telSession.Latest;
-            onLog($"   t={t.ElapsedSec,4:0}s  target={t.TargetW:0}W  power={(t.Watts?.ToString("0") ?? "—")}W  " +
-                  $"gpu={(tel?.GpuTempC?.ToString("0") ?? "—")}C");
-        }
-
-        CoolerSweepResult result;
-        try { result = await runner.RunAsync(opt, OnTick, ct); }
-        finally { load.Stop(); load.Dispose(); fan?.Dispose(); }
-
-        result.PowerSource = power.Name;
-        if (string.IsNullOrWhiteSpace(result.Vendor) || result.Vendor == "Unknown")
-            result.Vendor = InferVendor(gpuName);
-
-        string jsonPath = Path.Combine(cfg.ResultsRoot, $"cooler_{Sanitize(gpuName)}_{DateTime.Now:yyyyMMdd_HHmmss}.json");
-        Json.Save(jsonPath, result);
-        string htmlPath = Path.ChangeExtension(jsonPath, ".html");
-        new CoolerReportGenerator().Save(htmlPath, result);
-        onLog($"Saved → {jsonPath}");
-        onLog($"Report → {htmlPath}");
-
-        var quality = CoolerResultQualityEvaluator.Evaluate(opt, result, ct.IsCancellationRequested, manualFan);
-        foreach (string warning in quality.Warnings) onLog("! " + warning);
-
-            return new CoolerOutcome(
-                ct.IsCancellationRequested, result, jsonPath, htmlPath,
-                Warnings: quality.Warnings, IsComplete: quality.IsComplete);
         }
         finally
         {
-            await DisposeSessionQuietly(telSession, "telemetry", onLog);
-            await DisposeSessionQuietly(powerSession, "power", onLog);
+            if (telSession is not null) await DisposeSessionQuietly(telSession, "telemetry", onLog);
+            if (powerSession is not null) await DisposeSessionQuietly(powerSession, "power", onLog);
         }
     }
 

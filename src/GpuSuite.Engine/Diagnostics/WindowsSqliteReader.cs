@@ -25,6 +25,7 @@ internal static class WindowsSqliteReader
                 error = Error(db, rc);
                 return false;
             }
+            _ = sqlite3_busy_timeout(db, 1500);
 
             rc = sqlite3_prepare_v2(db, sql, -1, out statement, IntPtr.Zero);
             if (rc != 0)
@@ -79,6 +80,9 @@ internal static class WindowsSqliteReader
 
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
     private static extern int sqlite3_close(IntPtr database);
+
+    [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int sqlite3_busy_timeout(IntPtr database, int milliseconds);
 
     [DllImport("winsqlite3.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
     private static extern int sqlite3_prepare_v2(IntPtr database, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql,

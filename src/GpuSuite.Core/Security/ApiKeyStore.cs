@@ -23,8 +23,12 @@ public static class ApiKeyStore
             var credential = Marshal.PtrToStructure<Credential>(ptr);
             if (credential.CredentialBlobSize == 0 || credential.CredentialBlob == IntPtr.Zero) return null;
             var bytes = new byte[credential.CredentialBlobSize];
-            Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
-            return Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+            try
+            {
+                Marshal.Copy(credential.CredentialBlob, bytes, 0, bytes.Length);
+                return Encoding.Unicode.GetString(bytes).TrimEnd('\0');
+            }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
         }
         finally { CredFree(ptr); }
     }
@@ -51,14 +55,21 @@ public static class ApiKeyStore
         finally
         {
             Array.Clear(bytes, 0, bytes.Length);
-            Marshal.FreeCoTaskMem(blob);
+            if (blob != IntPtr.Zero)
+            {
+                Marshal.Copy(bytes, 0, blob, bytes.Length);
+                Marshal.FreeCoTaskMem(blob);
+            }
         }
     }
 
     public static bool Delete(string provider) => !OperatingSystem.IsWindows() || CredDelete(Target(provider), CredTypeGeneric, 0);
 
     public static string? ReadOrEnvironment(string provider, string environmentVariable)
-        => Read(provider) ?? Environment.GetEnvironmentVariable(environmentVariable);
+    {
+        string? stored = Read(provider);
+        return !string.IsNullOrWhiteSpace(stored) ? stored : Environment.GetEnvironmentVariable(environmentVariable);
+    }
 
     public static bool IsStored(string provider) => !string.IsNullOrWhiteSpace(Read(provider));
 

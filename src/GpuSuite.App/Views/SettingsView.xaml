@@ -225,13 +225,21 @@
                             <StackPanel Grid.Column="0" Margin="0,0,12,0">
                                 <TextBlock Text="CLUSTER RELAY ENDPOINT" Style="{StaticResource LabelTextStyle}"/>
                                 <TextBox Text="{Binding Config.ClusterVisionEndpoint, UpdateSourceTrigger=LostFocus}"
-                                         ToolTip="Enter the relay base URL, e.g. http://relay.example:19980. Use https unless the network is trusted. Set the bearer key in Credential Manager (GpuTestSuite/cluster) or CLUSTER_VISION_API_KEY."/>
+                                         ToolTip="Enter the relay base URL, e.g. http://relay.example:19980. Use https unless the network is trusted. Save the bearer key below (Credential Manager GpuTestSuite/cluster) or set CLUSTER_VISION_API_KEY."/>
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="CLUSTER VISION MODEL" Style="{StaticResource LabelTextStyle}"/>
                                 <TextBox Text="{Binding Config.ClusterVisionModel, UpdateSourceTrigger=LostFocus}"/>
                             </StackPanel>
                         </Grid>
+                        <StackPanel Margin="0,12,0,0">
+                            <TextBlock Text="CLUSTER BEARER KEY" Style="{StaticResource LabelTextStyle}"/>
+                            <DockPanel Margin="0,2,0,0">
+                                <Button DockPanel.Dock="Right" Content="Save key" Margin="8,0,0,0" Click="SaveClusterKey_Click"/>
+                                <PasswordBox x:Name="ClusterKeyBox" ToolTip="Stored in Windows Credential Manager (GpuTestSuite/cluster), not settings.json."/>
+                            </DockPanel>
+                            <Button Content="Remove saved key" Command="{Binding RemoveClusterKeyCommand}" HorizontalAlignment="Left" Margin="0,6,0,0"/>
+                        </StackPanel>
                         <TextBlock Text="{Binding CloudKeyStatus}" Style="{StaticResource CaptionTextStyle}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                         <TextBlock Text="Save cloud keys here to Windows Credential Manager, choose the model and effort, then select the provider. For another local AI/Ollama box, enter its endpoint + vision model and choose Custom local Ollama. Captured menu frames go only to the selected cloud provider while navigating; no key or cloud AI runs during the measured window."
                                    Style="{StaticResource CaptionTextStyle}" Foreground="{StaticResource StatusNotInstalledBrush}" Margin="0,4,0,0" TextWrapping="Wrap"/>

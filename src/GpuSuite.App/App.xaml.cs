@@ -32,6 +32,8 @@ public partial class App : Application
     private MonitoringPool? _monitoring;
     private FamilyTelemetryPublisher? _familyTelemetry;
     private EventWaitHandle? _showWindowEvent;
+    private ManualResetEvent? _shutdownEvent;
+    private Thread? _singleInstanceThread;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -54,13 +56,20 @@ public partial class App : Application
 
         // Listen for later launches that ask us to come to the foreground (auto-reset = one pulse per launch).
         _showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
-        var listener = new Thread(() =>
+        _shutdownEvent = new ManualResetEvent(false);
+        var waitHandles = new WaitHandle[] { _showWindowEvent, _shutdownEvent };
+        _singleInstanceThread = new Thread(() =>
         {
-            while (_showWindowEvent.WaitOne())
-                Dispatcher.BeginInvoke(new Action(BringToForeground));
+            try
+            {
+                while (WaitHandle.WaitAny(waitHandles) == 0)
+                    Dispatcher.BeginInvoke(new Action(BringToForeground));
+            }
+            catch (ObjectDisposedException) { /* shutting down */ }
+            catch (AbandonedMutexException) { /* shutting down */ }
         })
         { IsBackground = true, Name = "SingleInstanceListener" };
-        listener.Start();
+        _singleInstanceThread.Start();
 
         // Surface unhandled UI-thread exceptions instead of a silent crash (this is a dev tool).
         DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -95,11 +104,18 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { _shutdownEvent?.Set(); } catch { }
+        try { _singleInstanceThread?.Join(500); } catch { }
         _familyTelemetry?.Dispose();
         _monitoring?.Dispose();
+        if (Services is IDisposable disposableServices)
+        {
+            try { disposableServices.Dispose(); } catch { }
+        }
         try { _singleInstanceMutex?.ReleaseMutex(); } catch { /* not owned / already gone */ }
         _singleInstanceMutex?.Dispose();
         _showWindowEvent?.Dispose();
+        _shutdownEvent?.Dispose();
         base.OnExit(e);
     }
 
