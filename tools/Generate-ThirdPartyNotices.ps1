@@ -35,7 +35,8 @@ function Get-PackageAttribution([string]$Package) {
     if ($isFileLicense) { $licenseText = "$name package license ($licenseText)"; $licenseUrl = '' }
     [pscustomobject]@{ Name=$name; Version=$version; License=$licenseText; LicenseUrl=$licenseUrl; Copyright=$(if($copyrightNode){$copyrightNode.InnerText.Trim()}else{'Not supplied by package metadata.'}); LicenseFiles=$licenseFiles }
 }
-$runtime = [pscustomobject]@{ Name='Microsoft .NET Runtime'; Version='9.0'; License='MIT'; LicenseUrl='https://github.com/dotnet/runtime/blob/main/LICENSE.TXT'; Copyright='Copyright (c) .NET Foundation and Contributors.'; LicenseFiles=@() }
+$runtimeVersion = if ($target.Name -match 'Version=v(\d+\.\d+)') { $Matches[1] } else { '10.0' }
+$runtime = [pscustomobject]@{ Name='Microsoft .NET Runtime'; Version=$runtimeVersion; License='MIT'; LicenseUrl='https://github.com/dotnet/runtime/blob/main/LICENSE.TXT'; Copyright='Copyright (c) .NET Foundation and Contributors.'; LicenseFiles=@() }
 $licenseDir = Join-Path $OutputDirectory 'licenses'; New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
 $components = [Collections.Generic.List[object]]::new(); $notice = @('# Third-party runtime notices', '', 'This inventory covers every non-GpuSuite DLL and the verified PresentMon executable shipped in the installer. Each line names the shipped file and its SHA-256.', '')
 $files = @(Get-ChildItem $stage -Filter *.dll -File | Where-Object Name -notlike 'GpuSuite.*' | Sort-Object Name)

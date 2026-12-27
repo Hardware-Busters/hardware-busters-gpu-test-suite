@@ -1,7 +1,4 @@
 {
-  "generatedUtc": "2026-12-27T10:30:17.1101102Z",
-  "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
-  "sourceRevision": "retained privately",
   "schema": 1,
   "files": [
     {
@@ -351,7 +348,7 @@
     },
     {
       "path": "settings.example.json",
-      "sha256": "7ba883466c06fa104e8b8e8bac85719b747c1998a852fb4cc56723dadd014dfb",
+      "sha256": "071395609104af706983e5a26480a8b7006fcfdca6faa019ecebefa38dead37b",
       "bytes": 717
     },
     {
@@ -1661,8 +1658,8 @@
     },
     {
       "path": "tools/Generate-ThirdPartyNotices.ps1",
-      "sha256": "0ef70934ac48a6cfab929a22809c1bbfe4596a71ef5282b780eff7c374fca21e",
-      "bytes": 7998
+      "sha256": "836b12edacbe95dff978152ee02c57e91d46a3c34ae0e19d870297d637711ac8",
+      "bytes": 8106
     },
     {
       "path": "tools/PresentMon/Install-PresentMon.ps1",
@@ -1676,8 +1673,8 @@
     },
     {
       "path": "tools/PresentMon/Stage-VerifiedPresentMon.ps1",
-      "sha256": "6c4b6afb1693fcf850960a7b0fdcdcc853f645de5bb1e8c9b39ea2cab2332faf",
-      "bytes": 1762
+      "sha256": "3a9ea50cb88ded247a53c7aed37b915702c36a432eba2b008820aa10e1b703e7",
+      "bytes": 1778
     },
     {
       "path": "tools/Test-InstallerAttribution.ps1",
@@ -1689,5 +1686,8 @@
       "sha256": "41a2967d9211b8b64dfab02a6365ce9ac9585dd195c763d6ec7eb5015cfac17b",
       "bytes": 2782
     }
-  ]
+  ],
+  "generatedUtc": "2026-12-27T10:52:06.0518484Z",
+  "publicRepository": "https://github.com/Hardware-Busters/hardware-busters-gpu-test-suite",
+  "sourceRevision": "retained privately"
 }
